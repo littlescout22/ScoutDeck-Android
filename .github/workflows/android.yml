@@ -62,6 +62,29 @@ jobs:
           if "media3-exoplayer" not in txt:
               txt = txt.replace("dependencies {", "dependencies {\n" + deps, 1)
               open(p, "w").write(txt)
+
+          mp = "gen/android/app/src/main/AndroidManifest.xml"
+          mtxt = open(mp).read()
+          perms = """    <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />"""
+          if "FOREGROUND_SERVICE_MEDIA_PLAYBACK" not in mtxt:
+              mtxt = mtxt.replace("<application", perms + "\n    <application", 1)
+          if "usesCleartextTraffic" not in mtxt:
+              mtxt = mtxt.replace("<application", "<application\n        android:usesCleartextTraffic=\"true\"", 1)
+          svc = """        <service
+                  android:name=".AudioService"
+                  android:exported="true"
+                  android:foregroundServiceType="mediaPlayback">
+                  <intent-filter>
+                      <action android:name="androidx.media3.session.MediaSessionService" />
+                  </intent-filter>
+              </service>"""
+          if ".AudioService" not in mtxt:
+              mtxt = mtxt.replace("</application>", svc + "\n    </application>", 1)
+          open(mp, "w").write(mtxt)
           '
 
       - name: Build Android APK (aarch64)
