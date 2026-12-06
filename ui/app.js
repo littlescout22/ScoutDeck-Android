@@ -1643,7 +1643,8 @@ function renderEqualizer() {
 
 function switchView(view) {
   currentView = view;
-  document.querySelectorAll('.nav-tab').forEach((b) => {
+  document.body.classList.remove('now-playing-open');
+  document.querySelectorAll('.nav-tab, .mbn-tab').forEach((b) => {
     b.classList.toggle('active', b.dataset.view === view);
   });
 
@@ -1705,6 +1706,36 @@ function applySnapshot(snap) {
     timeTotal.textContent = fmtTime(dur);
   }
   volumeSlider.value = snap.volume;
+
+  // Sync mobile floating mini-player
+  const mmp = document.getElementById('mobile-mini-player');
+  if (mmp) {
+    mmp.classList.toggle('hidden', !track);
+    document.getElementById('mmp-icon-play')?.classList.toggle('hidden', snap.is_playing);
+    document.getElementById('mmp-icon-pause')?.classList.toggle('hidden', !snap.is_playing);
+    const dur = snap.duration || track?.duration || 0;
+    const pct = dur > 0 ? Math.min(100, Math.max(0, ((snap.position || 0) / dur) * 100)) : 0;
+    const fill = document.getElementById('mmp-progress-fill');
+    if (fill) fill.style.width = pct.toFixed(1) + '%';
+    if (track) {
+      const mt = document.getElementById('mmp-title');
+      const ma = document.getElementById('mmp-artist');
+      const mc = document.getElementById('mmp-cover');
+      const mp = document.getElementById('mmp-placeholder');
+      if (mt) mt.textContent = track.title;
+      if (ma) ma.textContent = track.artist;
+      if (mc && mp) {
+        if (track.cover_url) {
+          if (mc.src !== track.cover_url) mc.src = track.cover_url;
+          mc.classList.remove('hidden');
+          mp.classList.add('hidden');
+        } else {
+          mc.classList.add('hidden');
+          mp.classList.remove('hidden');
+        }
+      }
+    }
+  }
 
   if (track && track.id !== lastRenderedTrackId) {
     lastRenderedTrackId = track.id;
@@ -2573,6 +2604,30 @@ document.getElementById('btn-ota-dismiss')?.addEventListener('click', () => {
 document.getElementById('btn-ota-install')?.addEventListener('click', () => {
   const btn = document.getElementById('btn-ota-install');
   runAutoInstallUpdate(btn, 'Обновить');
+});
+
+// Mobile bottom nav, mini-player & Now Playing sheet
+document.querySelectorAll('#mobile-bottom-nav .mbn-tab').forEach((btn) => {
+  btn.addEventListener('click', () => switchView(btn.dataset.view));
+});
+document.getElementById('mobile-mini-player')?.addEventListener('click', (e) => {
+  if (e.target.closest('.mmp-actions')) return;
+  document.body.classList.add('now-playing-open');
+});
+document.getElementById('mmp-play')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  invoke('toggle_play').catch(() => {});
+});
+document.getElementById('mmp-next')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  invoke('next_track').catch(() => {});
+});
+document.getElementById('btn-close-now-playing')?.addEventListener('click', () => {
+  document.body.classList.remove('now-playing-open');
+});
+document.getElementById('btn-mobile-queue')?.addEventListener('click', () => {
+  document.body.classList.remove('now-playing-open');
+  switchView('queue');
 });
 
 // Init
