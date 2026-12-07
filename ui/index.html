@@ -316,9 +316,9 @@
 
       <div style="display:flex; flex-direction:column; gap:10px;">
         <button id="btn-vk-browser" class="primary-btn" style="width:100%; padding:12px; font-size:14px;">📱 Войти по QR-коду (через окно VK)</button>
-        <p class="section-sub" style="margin:0 0 4px;">Рекомендуется: сканируй QR приложением VK на телефоне — без капчи и лимитов пароля.</p>
+        <p id="vk-browser-hint" class="section-sub" style="margin:0 0 4px;">Рекомендуется: сканируй QR приложением VK на телефоне — без капчи и лимитов пароля.</p>
 
-        <details style="border-top:1px solid var(--border); padding-top:10px;">
+        <details id="vk-other-details" style="border-top:1px solid var(--border); padding-top:10px;">
           <summary style="cursor:pointer; color:var(--text-dim); font-size:13px; user-select:none;">Другие способы: по паролю или токену</summary>
           <div style="display:flex; flex-direction:column; gap:10px; margin-top:10px;">
             <input id="vk-login-input" class="text-input" type="text" placeholder="Телефон или Email" />
@@ -340,6 +340,28 @@
             </div>
           </div>
         </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- YT Mobile Cookie Modal -->
+  <div id="yt-modal" class="eq-modal hidden">
+    <div class="eq-panel" style="max-width: 420px;">
+      <div class="eq-header">
+        <div>
+          <h3>YouTube Music</h3>
+          <p class="section-sub">Гостевой режим работает сразу без входа</p>
+        </div>
+        <button id="btn-close-yt" class="glass-icon-btn">✕</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <p class="section-sub" style="margin:0;">Поиск и воспроизведение YouTube Music на Android уже работают в гостевом режиме (включая TLS-фрагментер и Piped/Invidious). Если нужны личные лайки и плейлисты — вставьте Cookie с <code>music.youtube.com</code>:</p>
+        <input id="yt-cookie-input" class="text-input" type="password" placeholder="SAPISID=...; __Secure-3PAPISID=...;" />
+        <p id="yt-login-err" class="section-sub" style="color:#ff7b91; min-height:16px; margin:0;"></p>
+        <div style="display:flex; gap:8px;">
+          <button id="btn-yt-cookie-submit" class="primary-btn" style="flex:1; padding:10px;">Сохранить Cookie</button>
+          <button id="btn-yt-guest-ok" class="secondary-btn" style="padding:10px 14px;">Гость</button>
+        </div>
       </div>
     </div>
   </div>

@@ -2004,6 +2004,35 @@ async fn open_yt_login(app: AppHandle, state: State<'_, Arc<AppState>>) -> Resul
 }
 
 #[tauri::command]
+async fn yt_login_cookie(cookie: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let trimmed = cookie.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Вставьте строку Cookie из YouTube Music".to_string());
+    }
+    let mut sapisid: Option<String> = None;
+    for part in trimmed.split(';') {
+        let kv = part.trim();
+        if let Some(v) = kv.strip_prefix("SAPISID=").or_else(|| kv.strip_prefix("__Secure-3PAPISID=")) {
+            if !v.is_empty() {
+                sapisid = Some(v.to_string());
+                break;
+            }
+        }
+    }
+    let sap = sapisid.ok_or_else(|| {
+        "В Cookie не найден SAPISID или __Secure-3PAPISID (скопируйте полный заголовок Cookie с music.youtube.com)".to_string()
+    })?;
+    {
+        let mut cfg = state.config.write().await;
+        cfg.yt_cookie = Some(trimmed);
+        cfg.yt_sapisid = Some(sap);
+        save_config(&cfg).map_err(|e| e.to_string())?;
+    }
+    let _ = state.app_handle.emit("yt-auth-changed", true);
+    Ok(())
+}
+
+#[tauri::command]
 async fn logout_yt(state: State<'_, Arc<AppState>>) -> Result<(), String> {
     {
         let mut cfg = state.config.write().await;
@@ -2530,6 +2559,7 @@ pub fn run() {
             vk_login_token,
             logout_vk,
             open_yt_login,
+            yt_login_cookie,
             logout_yt,
             check_for_update,
             install_update,

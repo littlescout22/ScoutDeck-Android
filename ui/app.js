@@ -700,7 +700,7 @@ async function renderHome(force = false) {
   });
 
   document.getElementById('home-vk-login')?.addEventListener('click', openVkModal);
-  document.getElementById('home-yt-login')?.addEventListener('click', () => invoke('open_yt_login'));
+  document.getElementById('home-yt-login')?.addEventListener('click', openYtLogin);
   document.getElementById('btn-all-playlists')?.addEventListener('click', () => switchView('playlists'));
   document.getElementById('btn-my-all')?.addEventListener('click', () => switchView('library'));
 
@@ -889,7 +889,7 @@ async function renderLibrary(force = false) {
         </div>
       </div>`;
     document.getElementById('lib-vk-login')?.addEventListener('click', openVkModal);
-    document.getElementById('lib-yt-login')?.addEventListener('click', () => invoke('open_yt_login'));
+    document.getElementById('lib-yt-login')?.addEventListener('click', openYtLogin);
     return;
   }
 
@@ -1557,7 +1557,7 @@ async function renderSettings() {
     homeCache = null;
     renderSettings();
   });
-  document.getElementById('set-yt-login')?.addEventListener('click', () => invoke('open_yt_login'));
+  document.getElementById('set-yt-login')?.addEventListener('click', openYtLogin);
   document.getElementById('set-yt-logout')?.addEventListener('click', async () => {
     await invoke('logout_yt');
     homeCache = null;
@@ -1851,6 +1851,8 @@ const btnVkSubmit = document.getElementById('btn-vk-submit');
 const vkTokenInput = document.getElementById('vk-token-input');
 let vkCaptchaSid = null;
 
+const isAndroidApp = /Android/i.test(navigator.userAgent);
+
 function openVkModal() {
   vkLoginErr.textContent = '';
   vk2faInput.classList.add('hidden');
@@ -1858,8 +1860,52 @@ function openVkModal() {
   vk2faInput.value = '';
   vkCaptchaInput.value = '';
   vkCaptchaSid = null;
+  const details = document.getElementById('vk-other-details');
+  const brBtn = document.getElementById('btn-vk-browser');
+  const brHint = document.getElementById('vk-browser-hint');
+  if (isAndroidApp) {
+    if (details) details.open = true;
+    if (brBtn) brBtn.textContent = '🌐 Получить токен VK в браузере';
+    if (brHint) brHint.textContent = 'Откроет авторизацию VK в браузере. Скопируйте всю ссылку из адресной строки (blank.html#access_token=...) и вставьте ниже.';
+  }
   vkModal.classList.remove('hidden');
 }
+
+function openYtLogin() {
+  if (isAndroidApp) {
+    const err = document.getElementById('yt-login-err');
+    const inp = document.getElementById('yt-cookie-input');
+    if (err) err.textContent = '';
+    if (inp) inp.value = '';
+    document.getElementById('yt-modal')?.classList.remove('hidden');
+    return;
+  }
+  invoke('open_yt_login').catch((e) => showToast('Ошибка входа YT: ' + e));
+}
+
+document.getElementById('btn-close-yt')?.addEventListener('click', () => {
+  document.getElementById('yt-modal')?.classList.add('hidden');
+});
+document.getElementById('btn-yt-guest-ok')?.addEventListener('click', () => {
+  document.getElementById('yt-modal')?.classList.add('hidden');
+  showToast('YouTube Music работает в гостевом режиме');
+});
+document.getElementById('yt-modal')?.addEventListener('click', (e) => {
+  if (e.target?.id === 'yt-modal') e.target.classList.add('hidden');
+});
+document.getElementById('btn-yt-cookie-submit')?.addEventListener('click', async () => {
+  const errEl = document.getElementById('yt-login-err');
+  const inp = document.getElementById('yt-cookie-input');
+  if (errEl) errEl.textContent = '';
+  try {
+    await invoke('yt_login_cookie', { cookie: inp?.value || '' });
+    document.getElementById('yt-modal')?.classList.add('hidden');
+    homeCache = null;
+    showToast('YouTube Music подключён!');
+  } catch (err) {
+    if (errEl) errEl.textContent = String(err);
+  }
+});
 
 document.getElementById('btn-close-vk')?.addEventListener('click', () => vkModal.classList.add('hidden'));
 vkModal?.addEventListener('click', (e) => {
@@ -1905,8 +1951,13 @@ btnVkSubmit?.addEventListener('click', async () => {
 });
 
 document.getElementById('btn-vk-browser')?.addEventListener('click', () => {
+  if (isAndroidApp) {
+    const oauthUrl = 'https://oauth.vk.com/authorize?client_id=2685278&scope=audio,offline&redirect_uri=https://oauth.vk.com/blank.html&display=mobile&response_type=token&v=5.131';
+    invoke('open_external_url', { url: oauthUrl }).catch((e) => showToast('Ошибка: ' + e));
+    return;
+  }
   vkModal.classList.add('hidden');
-  invoke('open_vk_login');
+  invoke('open_vk_login').catch((e) => showToast('Ошибка входа VK: ' + e));
 });
 
 document.getElementById('btn-vk-token-submit')?.addEventListener('click', async () => {
@@ -1921,7 +1972,7 @@ document.getElementById('btn-vk-token-submit')?.addEventListener('click', async 
 
 btnYtChip.addEventListener('click', () => {
   if (homeCache?.yt_logged_in) switchView('settings');
-  else invoke('open_yt_login');
+  else openYtLogin();
 });
 
 btnPlay.addEventListener('click', () => invoke('toggle_play'));

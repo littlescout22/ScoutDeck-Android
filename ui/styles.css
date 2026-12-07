@@ -1083,7 +1083,7 @@ html[data-game-mode="true"] * {
 .eq-modal {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 200;
   background: rgba(6, 8, 14, 0.65);
   backdrop-filter: blur(12px);
   display: flex;
@@ -2689,8 +2689,9 @@ html.is-android body {
 }
 
 @media (max-width: 768px) {
-  body {
+  html, body {
     overflow: hidden;
+    max-width: 100vw;
   }
   .top-dock {
     height: 52px !important;
@@ -2707,96 +2708,237 @@ html.is-android body {
   .top-actions {
     margin-left: auto;
     gap: 6px !important;
+    min-width: 0;
   }
   .service-chip {
     padding: 5px 9px !important;
     font-size: 11.5px !important;
   }
-  .workspace {
+  html[data-theme] .workspace {
     display: block !important;
-    height: calc(100vh - 52px - env(safe-area-inset-top, 0px)) !important;
-    position: relative;
-  }
-  .stage-main {
     width: 100% !important;
+    height: calc(100dvh - 52px - env(safe-area-inset-top, 0px)) !important;
+    position: relative;
+    overflow: hidden;
+  }
+  html[data-theme] .stage-main {
+    width: 100% !important;
+    max-width: 100% !important;
     height: 100% !important;
     padding: 10px 12px 0 !important;
-    display: flex;
-    flex-direction: column;
+    display: flex !important;
+    flex-direction: column !important;
+    min-width: 0;
+    box-sizing: border-box;
   }
   .stage-toolbar {
     flex-direction: column;
     gap: 8px;
     margin-bottom: 10px;
+    width: 100%;
+    min-width: 0;
   }
   .search-capsule {
     width: 100%;
+    box-sizing: border-box;
+  }
+  .filter-segment {
+    width: 100%;
+    display: flex;
+  }
+  .filter-segment .seg-btn {
+    flex: 1;
   }
   .content-scroll {
     flex: 1;
-    padding-bottom: calc(136px + env(safe-area-inset-bottom, 0px)) !important;
+    width: 100%;
+    min-width: 0;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    padding-bottom: calc(146px + env(safe-area-inset-bottom, 0px)) !important;
   }
 
-  /* Full-Screen Now Playing Sheet */
-  .vinyl-deck {
+  /* Fix Grid & Text Overflow on Mobile */
+  .home-grid,
+  .rec-grid {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 10px !important;
+    width: 100%;
+  }
+  .cards-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+    width: 100%;
+  }
+  .card,
+  .settings-panel,
+  .proxy-row,
+  .section-header {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    box-sizing: border-box;
+  }
+  .card h3,
+  .card p,
+  .card strong,
+  .section-sub,
+  .proxy-row label,
+  .card-title,
+  .card-sub {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    min-width: 0;
+  }
+  .card > div[style*="justify-content:space-between"],
+  .card div[style*="justify-content:space-between"] {
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
+  .seg-control {
+    flex-wrap: wrap !important;
+    max-width: 100%;
+  }
+  .seg-btn {
+    white-space: normal !important;
+    text-align: center;
+    line-height: 1.25;
+  }
+
+  /* Clean 4-column mobile track row (cover, title+artist, duration, like) */
+  html[data-theme] .track-row,
+  html[data-theme] .track-row.rec-card {
+    display: grid !important;
+    grid-template-columns: 44px minmax(0, 1fr) auto auto !important;
+    gap: 10px !important;
+    padding: 8px 10px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box;
+  }
+  .track-row .track-idx,
+  .track-row .source-badge,
+  .track-row .track-cache-btn,
+  .track-row .track-enqueue-btn {
+    display: none !important;
+  }
+  .track-row .track-info {
+    min-width: 0 !important;
+    overflow: hidden;
+  }
+  .track-row .track-title,
+  .track-row .track-artist {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Vibrant Full-Screen Now Playing Sheet */
+  html[data-theme] .vinyl-deck {
     display: flex !important;
-    flex-direction: column;
+    flex-direction: column !important;
+    justify-content: space-between;
     position: fixed !important;
     inset: 0 !important;
     z-index: 90 !important;
     width: 100% !important;
     max-width: 100% !important;
     height: 100dvh !important;
-    padding: calc(12px + env(safe-area-inset-top, 0px)) 18px calc(18px + env(safe-area-inset-bottom, 0px)) !important;
-    background: radial-gradient(circle at 50% 18%, color-mix(in srgb, var(--accent) 16%, #10131c), #090b10 72%) !important;
+    padding: calc(14px + env(safe-area-inset-top, 0px)) 20px calc(22px + env(safe-area-inset-bottom, 0px)) !important;
+    background:
+      radial-gradient(circle at 50% 24%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 58%),
+      radial-gradient(circle at 85% 80%, rgba(0, 240, 255, 0.14), transparent 50%),
+      linear-gradient(180deg, #111522 0%, #07090e 100%) !important;
     border: none !important;
     border-radius: 0 !important;
-    transform: translateY(105%);
-    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-    overflow-y: auto;
+    transform: translateY(105%) !important;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1) !important;
+    overflow-y: auto !important;
+    box-sizing: border-box;
   }
-  body.now-playing-open .vinyl-deck {
-    transform: translateY(0);
+  html[data-theme] body.now-playing-open .vinyl-deck {
+    transform: translateY(0) !important;
   }
   .mobile-sheet-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 10px;
+    margin-bottom: 6px;
     flex-shrink: 0;
   }
   .mobile-sheet-label {
-    font-size: 12.5px;
-    font-weight: 600;
-    letter-spacing: 0.08em;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
     text-transform: uppercase;
-    color: var(--text-dim);
+    color: var(--accent);
+    text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  .vinyl-deck .deck-mode-switch {
+    margin: 4px auto 8px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 999px;
+    padding: 3px;
   }
   .vinyl-deck .deck-stage {
     flex: 1;
-    min-height: 210px;
+    min-height: 230px;
     display: flex;
     align-items: center;
     justify-content: center;
+    position: relative;
   }
   .vinyl-deck .turntable-wrap {
-    width: min(64vw, 240px) !important;
-    height: min(64vw, 240px) !important;
+    width: min(68vw, 260px) !important;
+    height: min(68vw, 260px) !important;
+    filter: drop-shadow(0 18px 40px color-mix(in srgb, var(--accent) 26%, rgba(0, 0, 0, 0.8)));
+  }
+  .vinyl-deck .deck-visualizer {
+    width: 100%;
+    max-width: 300px;
+  }
+  .vinyl-deck .vis-cover-wrap {
+    width: min(56vw, 210px) !important;
+    height: min(56vw, 210px) !important;
+    border-radius: 20px !important;
+    box-shadow: 0 16px 42px color-mix(in srgb, var(--accent) 30%, rgba(0, 0, 0, 0.75)) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16);
   }
   .vinyl-deck .deck-meta {
     text-align: center;
     margin: 10px 0 8px;
+    min-width: 0;
   }
   .vinyl-deck .deck-meta h2 {
-    font-size: 19px;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+  .vinyl-deck .deck-meta p {
+    font-size: 14px;
+    margin-top: 4px;
+  }
+  .vinyl-deck .deck-progress {
+    margin: 6px 0 10px !important;
+    max-width: 100% !important;
+    width: 100% !important;
   }
   .vinyl-deck .deck-controls {
-    gap: 14px;
-    margin: 6px 0 10px;
+    gap: 16px !important;
+    margin: 4px 0 12px !important;
+    justify-content: center;
   }
   .vinyl-deck .play-orb {
-    width: 58px;
-    height: 58px;
+    width: 64px !important;
+    height: 64px !important;
+    box-shadow: 0 0 28px color-mix(in srgb, var(--accent) 45%, transparent) !important;
+  }
+  .vinyl-deck .deck-bottom-tools {
+    justify-content: center !important;
+    padding-top: 6px;
   }
   .vinyl-deck .volume-wrap {
     display: none !important;
