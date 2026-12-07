@@ -2847,15 +2847,52 @@ html.is-android body {
     height: 100dvh !important;
     padding: calc(14px + env(safe-area-inset-top, 0px)) 20px calc(22px + env(safe-area-inset-bottom, 0px)) !important;
     background:
-      radial-gradient(circle at 50% 24%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 58%),
-      radial-gradient(circle at 85% 80%, rgba(0, 240, 255, 0.14), transparent 50%),
-      linear-gradient(180deg, #111522 0%, #07090e 100%) !important;
+      radial-gradient(circle at 50% 22%, var(--np-c1, color-mix(in srgb, var(--accent) 30%, transparent)), transparent 60%),
+      radial-gradient(circle at 82% 78%, var(--np-c2, rgba(0, 240, 255, 0.16)), transparent 52%),
+      linear-gradient(180deg, #101420 0%, #07090e 100%) !important;
     border: none !important;
     border-radius: 0 !important;
     transform: translateY(105%) !important;
-    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1) !important;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), background 0.8s ease !important;
     overflow-y: auto !important;
     box-sizing: border-box;
+    touch-action: pan-y;
+  }
+  body.keyboard-open .mobile-bottom-nav,
+  body.keyboard-open .mobile-mini-player {
+    display: none !important;
+  }
+  .seg-btn,
+  .primary-btn,
+  .secondary-btn,
+  .glass-icon-btn,
+  .tool-pill,
+  .mbn-tab,
+  .mmp-btn {
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .glass-icon-btn,
+  .mmp-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .track-row {
+    transition: transform 0.16s ease, background 0.18s ease !important;
+    touch-action: pan-y;
+  }
+  .track-row.swipe-right-flash {
+    background: rgba(52, 211, 153, 0.28) !important;
+  }
+  .track-row.swipe-left-flash {
+    background: rgba(139, 92, 246, 0.28) !important;
+  }
+  .lib-mobile-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
   }
   html[data-theme] body.now-playing-open .vinyl-deck {
     transform: translateY(0) !important;

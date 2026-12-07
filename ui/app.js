@@ -240,6 +240,57 @@ function bindTrackClicks(container, tracks, playlistObj = null) {
         showToast('Ошибка: ' + err);
       }
     });
+
+    // Mobile swipe gestures on track rows: right -> enqueue next, left -> cache offline / like
+    let sx = 0;
+    let sy = 0;
+    let swiping = false;
+    row.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      sx = e.touches[0].clientX;
+      sy = e.touches[0].clientY;
+      swiping = true;
+    }, { passive: true });
+    row.addEventListener('touchmove', (e) => {
+      if (!swiping || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - sx;
+      const dy = e.touches[0].clientY - sy;
+      if (Math.abs(dy) > 28 && Math.abs(dy) > Math.abs(dx)) {
+        swiping = false;
+        row.style.transform = '';
+        return;
+      }
+      if (Math.abs(dx) > 12) {
+        const clamped = Math.max(-85, Math.min(85, dx * 0.65));
+        row.style.transform = `translateX(${clamped}px)`;
+      }
+    }, { passive: true });
+    row.addEventListener('touchend', async (e) => {
+      if (!swiping) return;
+      swiping = false;
+      row.style.transform = '';
+      const dx = (e.changedTouches[0]?.clientX ?? sx) - sx;
+      const dy = (e.changedTouches[0]?.clientY ?? sy) - sy;
+      if (Math.abs(dx) < 68 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
+      const track = tracks[Number(row.dataset.idx)];
+      if (!track) return;
+      navigator.vibrate?.(15);
+      if (dx > 0) {
+        row.classList.add('swipe-right-flash');
+        setTimeout(() => row.classList.remove('swipe-right-flash'), 400);
+        try {
+          await invoke('enqueue_track', { track });
+          showToast('Добавлено следующим в очередь');
+        } catch (err) {
+          showToast('Ошибка очереди: ' + err);
+        }
+      } else {
+        row.classList.add('swipe-left-flash');
+        setTimeout(() => row.classList.remove('swipe-left-flash'), 400);
+        const cBtn = row.querySelector('.track-cache-btn');
+        await toggleTrackOfflineCache(track, cBtn);
+      }
+    }, { passive: true });
   });
 
   container.querySelectorAll('.track-cache-btn').forEach((btn) => {
@@ -751,7 +802,13 @@ async function renderHome(force = false) {
     btn.addEventListener('click', async () => {
       const mins = Number(btn.dataset.sleep);
       await invoke('set_sleep_timer', { minutes: mins });
-      showToast(mins === 0 ? 'Таймер сна выключен' : `Таймер сна: ${mins} мин`);
+      showToast(
+      mins === 0
+        ? 'Таймер сна выключен'
+        : mins < 0
+          ? 'Таймер сна: в конце трека'
+          : `Таймер сна: ${mins} мин`
+    );
       renderHome();
     });
   });
@@ -863,38 +920,101 @@ async function renderSearch() {
   renderPlaylistView(lastSearchResults, `Результаты: ${q}`, { showFilter: false });
 }
 
+let libSourceFilter = 'all';
+let libLocalQuery = '';
+
 async function renderLibrary(force = false) {
   const renderId = ++activeRenderSeq;
-  contentEl.innerHTML = `<div class="section-header"><h2>Загрузка...</h2></div>`;
   if (!homeCache || force) {
+    contentEl.innerHTML = `<div class="section-header"><h2>Моя музыка</h2></div><p class="section-sub">Загрузка треков...</p>`;
     homeCache = await invoke('get_home');
-    if (renderId !== activeRenderSeq) return;
   }
+  if (renderId !== activeRenderSeq) return;
   updateAuthChips(homeCache.vk_logged_in, homeCache.yt_logged_in);
 
+  let offlineTracks = [];
+  if (libSourceFilter === 'offline' || libSourceFilter === 'all') {
+    try {
+      offlineTracks = await invoke('get_offline_tracks');
+    } catch (_) {}
+  }
+
   let tracks = [];
-  if (searchFilter === 'all' || searchFilter === 'vk') tracks = tracks.concat(homeCache.vk_my || []);
-  if (searchFilter === 'all' || searchFilter === 'yt') tracks = tracks.concat(homeCache.yt_liked || []);
+  if (libSourceFilter === 'offline') {
+    tracks = offlineTracks;
+  } else {
+    if (libSourceFilter === 'all' || libSourceFilter === 'vk') tracks = tracks.concat(homeCache.vk_my || []);
+    if (libSourceFilter === 'all' || libSourceFilter === 'yt') tracks = tracks.concat(homeCache.yt_liked || []);
+    if (libSourceFilter === 'all' && offlineTracks.length > 0) {
+      const seen = new Set(tracks.map((t) => t.id));
+      for (const ot of offlineTracks) {
+        if (!seen.has(ot.id)) tracks.push(ot);
+      }
+    }
+  }
+
+  if (libLocalQuery.trim()) {
+    const q = libLocalQuery.trim().toLowerCase();
+    tracks = tracks.filter(
+      (t) =>
+        (t.title || '').toLowerCase().includes(q) ||
+        (t.artist || '').toLowerCase().includes(q)
+    );
+  }
+
+  const filterBarHtml = `
+    <div class="lib-mobile-bar">
+      <div class="seg-control" id="lib-filter-seg" style="flex-wrap:wrap;">
+        <button type="button" class="seg-btn ${libSourceFilter === 'all' ? 'active' : ''}" data-lf="all">Все</button>
+        <button type="button" class="seg-btn ${libSourceFilter === 'offline' ? 'active' : ''}" data-lf="offline">Оффлайн</button>
+        <button type="button" class="seg-btn ${libSourceFilter === 'vk' ? 'active' : ''}" data-lf="vk">ВКонтакте</button>
+        <button type="button" class="seg-btn ${libSourceFilter === 'yt' ? 'active' : ''}" data-lf="yt">YouTube</button>
+      </div>
+      <input id="lib-local-search" class="text-input" type="text" placeholder="Фильтр по названию или артисту..." value="${esc(libLocalQuery)}" style="width:100%; box-sizing:border-box;" />
+    </div>`;
 
   if (tracks.length === 0) {
     contentEl.innerHTML = `
+      <div class="section-header"><h2>Моя музыка</h2></div>
+      ${filterBarHtml}
       <div class="card">
-        <h3>Моя музыка</h3>
-        <p class="section-sub" style="margin:8px 0 14px;">
-          ${homeCache.vk_error ? esc(homeCache.vk_error) : 'Войдите в VK Музыку или YouTube Music, чтобы увидеть свою коллекцию.'}
+        <p class="section-sub" style="margin:4px 0 12px;">
+          ${homeCache.vk_error ? esc(homeCache.vk_error) : 'Треки не найдены. Войдите в VK Музыку / YouTube или выберите другой фильтр.'}
         </p>
-        <div style="display:flex; gap:10px;">
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
           ${!homeCache.vk_logged_in ? '<button id="lib-vk-login" class="primary-btn">Войти в VK</button>' : ''}
           ${!homeCache.yt_logged_in ? '<button id="lib-yt-login" class="primary-btn" style="background:#ff3b5c;">Войти в YouTube</button>' : ''}
         </div>
       </div>`;
     document.getElementById('lib-vk-login')?.addEventListener('click', openVkModal);
     document.getElementById('lib-yt-login')?.addEventListener('click', openYtLogin);
-    return;
+  } else {
+    renderPlaylistView(tracks, 'Моя музыка', {
+      onRefresh: () => renderLibrary(true)
+    });
+    const header = contentEl.querySelector('.section-header');
+    if (header) {
+      header.insertAdjacentHTML('afterend', filterBarHtml);
+    } else {
+      contentEl.insertAdjacentHTML('afterbegin', filterBarHtml);
+    }
   }
 
-  renderPlaylistView(tracks, 'Моя музыка', {
-    onRefresh: () => renderLibrary(true)
+  document.querySelectorAll('#lib-filter-seg .seg-btn').forEach((b) => {
+    b.addEventListener('click', () => {
+      libSourceFilter = b.dataset.lf;
+      renderLibrary(false);
+    });
+  });
+  const localInp = document.getElementById('lib-local-search');
+  localInp?.addEventListener('input', () => {
+    libLocalQuery = localInp.value;
+    renderLibrary(false);
+    const nextInp = document.getElementById('lib-local-search');
+    if (nextInp) {
+      nextInp.focus();
+      nextInp.setSelectionRange(nextInp.value.length, nextInp.value.length);
+    }
   });
 }
 
@@ -1739,6 +1859,7 @@ function applySnapshot(snap) {
 
   if (track && track.id !== lastRenderedTrackId) {
     lastRenderedTrackId = track.id;
+    updateNowPlayingAmbientColors(track.cover_url);
     deckTitle.textContent = track.title;
     deckArtist.textContent = track.artist;
     deckSource.className = 'source-badge ' + track.source;
@@ -2276,7 +2397,13 @@ document.querySelectorAll('[data-deck-sleep]').forEach((btn) => {
   btn.addEventListener('click', async () => {
     const mins = Number(btn.dataset.deckSleep);
     await invoke('set_sleep_timer', { minutes: mins });
-    showToast(mins === 0 ? 'Таймер сна выключен' : `Таймер сна: ${mins} мин`);
+    showToast(
+      mins === 0
+        ? 'Таймер сна выключен'
+        : mins < 0
+          ? 'Таймер сна: в конце трека'
+          : `Таймер сна: ${mins} мин`
+    );
     deckOptionsPopover?.classList.add('hidden');
     if (currentView === 'home') renderHome();
   });
@@ -2680,6 +2807,158 @@ document.getElementById('btn-mobile-queue')?.addEventListener('click', () => {
   document.body.classList.remove('now-playing-open');
   switchView('queue');
 });
+
+// Adaptive cover gradient for Now Playing
+function updateNowPlayingAmbientColors(coverUrl) {
+  const deck = document.getElementById('vinyl-deck');
+  if (!deck) return;
+  if (!coverUrl) {
+    deck.style.removeProperty('--np-c1');
+    deck.style.removeProperty('--np-c2');
+    return;
+  }
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    try {
+      const c = document.createElement('canvas');
+      c.width = 24;
+      c.height = 24;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0, 24, 24);
+      const data = ctx.getImageData(0, 0, 24, 24).data;
+      let r1 = 0, g1 = 0, b1 = 0, n1 = 0;
+      let r2 = 0, g2 = 0, b2 = 0, n2 = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        const lum = r * 0.299 + g * 0.587 + b * 0.114;
+        if (lum < 25 || lum > 235) continue;
+        if (i < data.length / 2) {
+          r1 += r; g1 += g; b1 += b; n1++;
+        } else {
+          r2 += r; g2 += g; b2 += b; n2++;
+        }
+      }
+      if (n1 > 0) {
+        deck.style.setProperty('--np-c1', `rgba(${Math.round(r1 / n1)}, ${Math.round(g1 / n1)}, ${Math.round(b1 / n1)}, 0.42)`);
+      }
+      if (n2 > 0) {
+        deck.style.setProperty('--np-c2', `rgba(${Math.round(r2 / n2)}, ${Math.round(g2 / n2)}, ${Math.round(b2 / n2)}, 0.30)`);
+      }
+    } catch (_) {
+      deck.style.removeProperty('--np-c1');
+      deck.style.removeProperty('--np-c2');
+    }
+  };
+  img.src = coverUrl;
+}
+
+// Now Playing swipe-down to close & horizontal cover swipe for Next/Prev
+(() => {
+  const deck = document.getElementById('vinyl-deck');
+  const stage = deck?.querySelector('.deck-stage');
+  if (!deck) return;
+  let sy = 0, sx = 0, active = false;
+  deck.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    sy = e.touches[0].clientY;
+    sx = e.touches[0].clientX;
+    active = true;
+  }, { passive: true });
+  deck.addEventListener('touchend', (e) => {
+    if (!active) return;
+    active = false;
+    const dy = (e.changedTouches[0]?.clientY ?? sy) - sy;
+    const dx = (e.changedTouches[0]?.clientX ?? sx) - sx;
+    if (deck.scrollTop <= 4 && dy > 80 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+      document.body.classList.remove('now-playing-open');
+    }
+  }, { passive: true });
+
+  if (stage) {
+    let csx = 0, csy = 0, cActive = false;
+    stage.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      csx = e.touches[0].clientX;
+      csy = e.touches[0].clientY;
+      cActive = true;
+    }, { passive: true });
+    stage.addEventListener('touchend', (e) => {
+      if (!cActive) return;
+      cActive = false;
+      const dx = (e.changedTouches[0]?.clientX ?? csx) - csx;
+      const dy = (e.changedTouches[0]?.clientY ?? csy) - csy;
+      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        navigator.vibrate?.(12);
+        if (dx < 0) invoke('next_track').catch(() => {});
+        else invoke('prev_track').catch(() => {});
+      }
+    }, { passive: true });
+  }
+})();
+
+// Pull-to-refresh on #content-scroll
+(() => {
+  if (!contentEl) return;
+  let py = 0, px = 0, pActive = false;
+  contentEl.addEventListener('touchstart', (e) => {
+    if (contentEl.scrollTop <= 2 && e.touches.length === 1) {
+      py = e.touches[0].clientY;
+      px = e.touches[0].clientX;
+      pActive = true;
+    } else {
+      pActive = false;
+    }
+  }, { passive: true });
+  contentEl.addEventListener('touchend', (e) => {
+    if (!pActive) return;
+    pActive = false;
+    const dy = (e.changedTouches[0]?.clientY ?? py) - py;
+    const dx = (e.changedTouches[0]?.clientX ?? px) - px;
+    if (contentEl.scrollTop <= 2 && dy > 85 && Math.abs(dy) > Math.abs(dx) * 1.5) {
+      navigator.vibrate?.(12);
+      showToast('Обновление...');
+      if (currentView === 'home') { homeCache = null; renderHome(); }
+      else if (currentView === 'library') renderLibrary(true);
+      else if (currentView === 'playlists') renderPlaylists();
+      else if (currentView === 'offline') renderOffline();
+    }
+  }, { passive: true });
+})();
+
+// Hide bottom nav when mobile keyboard is open
+document.addEventListener('focusin', (e) => {
+  if (!isAndroidApp) return;
+  const tag = (e.target?.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea') {
+    document.body.classList.add('keyboard-open');
+  }
+});
+document.addEventListener('focusout', () => {
+  if (!isAndroidApp) return;
+  setTimeout(() => {
+    const active = (document.activeElement?.tagName || '').toLowerCase();
+    if (active !== 'input' && active !== 'textarea') {
+      document.body.classList.remove('keyboard-open');
+    }
+  }, 120);
+});
+
+// Android system Back button handler
+window.__scoutdeckHandleBack = () => {
+  for (const id of ['vk-modal', 'yt-modal', 'eq-modal', 'downloads-modal', 'deck-options-popover']) {
+    const el = document.getElementById(id);
+    if (el && !el.classList.contains('hidden')) {
+      el.classList.add('hidden');
+      return true;
+    }
+  }
+  if (document.body.classList.contains('now-playing-open')) {
+    document.body.classList.remove('now-playing-open');
+    return true;
+  }
+  return false;
+};
 
 // Init
 (async () => {

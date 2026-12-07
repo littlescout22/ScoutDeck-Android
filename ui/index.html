@@ -226,11 +226,13 @@
         </label>
         <div class="deck-opt-row" style="margin-top:2px;">
           <span>Таймер сна</span>
-          <div style="display:flex; gap:4px;">
+          <div style="display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;">
             <button type="button" class="eq-preset-btn" data-deck-sleep="0">Выкл</button>
             <button type="button" class="eq-preset-btn" data-deck-sleep="15">15м</button>
             <button type="button" class="eq-preset-btn" data-deck-sleep="30">30м</button>
+            <button type="button" class="eq-preset-btn" data-deck-sleep="45">45м</button>
             <button type="button" class="eq-preset-btn" data-deck-sleep="60">60м</button>
+            <button type="button" class="eq-preset-btn" data-deck-sleep="-1">Конец трека</button>
           </div>
         </div>
         <button id="opt-open-queue" type="button" class="secondary-btn" style="width:100%; margin-top:4px;">Открыть очередь воспроизведения</button>

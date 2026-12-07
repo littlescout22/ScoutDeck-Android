@@ -66,6 +66,7 @@ jobs:
           mp = "gen/android/app/src/main/AndroidManifest.xml"
           mtxt = open(mp).read()
           perms = """    <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
               <uses-permission android:name="android.permission.WAKE_LOCK" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
@@ -85,6 +86,43 @@ jobs:
           if ".AudioService" not in mtxt:
               mtxt = mtxt.replace("</application>", svc + "\n    </application>", 1)
           open(mp, "w").write(mtxt)
+
+          ma = "gen/android/app/src/main/java/ru/littlescout/unimusic/MainActivity.kt"
+          matxt = open(ma).read()
+          if "OnBackPressedCallback" not in matxt:
+              matxt = matxt.replace(
+                  "class MainActivity : TauriActivity()",
+                  "import android.os.Bundle\nimport android.webkit.WebView\nimport androidx.activity.OnBackPressedCallback\n\nclass MainActivity : TauriActivity()",
+                  1,
+              )
+              back_hook = """
+            private var tauriWebView: WebView? = null
+            override fun onWebViewCreate(webView: WebView) {
+              super.onWebViewCreate(webView)
+              tauriWebView = webView
+            }
+            override fun onCreate(savedInstanceState: Bundle?) {
+              super.onCreate(savedInstanceState)
+              onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                  val wv = tauriWebView
+                  if (wv != null) {
+                    wv.evaluateJavascript("(function(){ return window.__scoutdeckHandleBack ? window.__scoutdeckHandleBack() : false; })()") { res ->
+                      if (res != "true") {
+                        moveTaskToBack(true)
+                      }
+                    }
+                  } else {
+                    moveTaskToBack(true)
+                  }
+                }
+              })
+            }
+          }"""
+              matxt = matxt.rstrip()
+              if matxt.endswith("}"):
+                  matxt = matxt[:-1] + back_hook
+              open(ma, "w").write(matxt)
           '
 
       - name: Build Android APK (aarch64)

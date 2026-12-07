@@ -35,6 +35,8 @@ struct AppState {
     recent_tracks: Arc<RwLock<Vec<Track>>>,
     last_playlist: Arc<RwLock<Option<Playlist>>>,
     sleep_deadline: Arc<RwLock<Option<std::time::Instant>>>,
+    sleep_end_of_track: AtomicBool,
+    sleep_restore_vol: Mutex<Option<f64>>,
     stream_cache: Arc<RwLock<StreamCacheMap>>,
     caching_in_progress: Arc<Mutex<std::collections::HashSet<String>>>,
     download_queue: Arc<Mutex<Vec<DownloadItem>>>,
@@ -513,16 +515,19 @@ async fn play_track_at_index(state: &AppState, index: usize) -> Result<(), Strin
         let state_gen_ref = state.app_handle.state::<Arc<AppState>>().inner().clone();
 
         tauri::async_runtime::spawn(async move {
-            // Wait until current track finishes initial buffering (or max 2.5s) so we don't steal bandwidth at startup
-            for _ in 0..10 {
+            // Wait until current track reaches 30% progress (or 15s if duration unknown) for smart pre-fetch
+            for _ in 0..120 {
                 if state_gen_ref.play_generation.load(Ordering::SeqCst) != gen_arc {
                     return;
                 }
-                let buffering = snap_arc.read().await.is_buffering;
-                if !buffering {
+                let (pos, dur, buffering) = {
+                    let s = snap_arc.read().await;
+                    (s.position, s.duration, s.is_buffering)
+                };
+                if !buffering && ((dur > 10.0 && pos >= dur * 0.30) || (dur <= 10.0 && pos >= 15.0)) {
                     break;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             }
             if state_gen_ref.play_generation.load(Ordering::SeqCst) != gen_arc {
                 return;
@@ -790,18 +795,25 @@ async fn get_last_playlist(state: State<'_, Arc<AppState>>) -> Result<Option<Pla
 }
 
 #[tauri::command]
-async fn set_sleep_timer(minutes: u64, state: State<'_, Arc<AppState>>) -> Result<(), String> {
-    {
-        let mut dl = state.sleep_deadline.write().await;
-        if minutes == 0 {
-            *dl = None;
-        } else {
-            *dl = Some(std::time::Instant::now() + std::time::Duration::from_secs(minutes * 60));
+async fn set_sleep_timer(minutes: i64, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    if minutes == 0 {
+        *state.sleep_deadline.write().await = None;
+        state.sleep_end_of_track.store(false, Ordering::Relaxed);
+        if let Some(orig) = state.sleep_restore_vol.lock().await.take() {
+            state.mpv.send(MpvCmd::SetVolume(orig));
+            state.snapshot.write().await.volume = orig;
         }
-    }
-    {
-        let mut snap = state.snapshot.write().await;
-        snap.sleep_remaining_sec = if minutes == 0 { None } else { Some(minutes * 60) };
+        state.snapshot.write().await.sleep_remaining_sec = None;
+    } else if minutes < 0 {
+        *state.sleep_deadline.write().await = None;
+        state.sleep_end_of_track.store(true, Ordering::Relaxed);
+        state.snapshot.write().await.sleep_remaining_sec = Some(0);
+    } else {
+        state.sleep_end_of_track.store(false, Ordering::Relaxed);
+        let secs = (minutes as u64) * 60;
+        *state.sleep_deadline.write().await =
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(secs));
+        state.snapshot.write().await.sleep_remaining_sec = Some(secs);
     }
     emit_snapshot(&state).await;
     Ok(())
@@ -2128,6 +2140,8 @@ pub fn run() {
                 recent_tracks: Arc::new(RwLock::new(last_sess.recent_tracks)),
                 last_playlist: Arc::new(RwLock::new(last_sess.last_playlist)),
                 sleep_deadline: Arc::new(RwLock::new(None)),
+                sleep_end_of_track: AtomicBool::new(false),
+                sleep_restore_vol: Mutex::new(None),
                 stream_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
                 caching_in_progress: Arc::new(Mutex::new(std::collections::HashSet::new())),
                 download_queue: Arc::new(Mutex::new(Vec::new())),
@@ -2215,7 +2229,7 @@ pub fn run() {
                 }
             });
 
-            // Sleep timer background ticker
+            // Sleep timer background ticker with 15-second smooth fade-out
             let st_sleep = state.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
@@ -2226,14 +2240,31 @@ pub fn run() {
                         if now >= target {
                             *st_sleep.sleep_deadline.write().await = None;
                             st_sleep.mpv.send(MpvCmd::SetPause(true));
+                            let restore_v = st_sleep.sleep_restore_vol.lock().await.take();
                             {
                                 let mut s = st_sleep.snapshot.write().await;
                                 s.is_playing = false;
                                 s.sleep_remaining_sec = None;
+                                if let Some(v) = restore_v {
+                                    s.volume = v;
+                                    st_sleep.mpv.send(MpvCmd::SetVolume(v));
+                                }
                             }
                             emit_snapshot(&st_sleep).await;
                         } else {
                             let rem = target.duration_since(now).as_secs();
+                            if rem <= 15 {
+                                let base_vol = {
+                                    let mut rv = st_sleep.sleep_restore_vol.lock().await;
+                                    if rv.is_none() {
+                                        let cur = st_sleep.snapshot.read().await.volume;
+                                        *rv = Some(cur);
+                                    }
+                                    rv.unwrap_or(85.0)
+                                };
+                                let faded = (base_vol * (rem as f64 / 15.0)).clamp(0.0, 100.0);
+                                st_sleep.mpv.send(MpvCmd::SetVolume(faded));
+                            }
                             let mut s = st_sleep.snapshot.write().await;
                             s.sleep_remaining_sec = Some(rem);
                         }
@@ -2310,6 +2341,16 @@ pub fn run() {
                         }
                         PlayerEvent::TrackEnded => {
                             if st_ev.resolving_generation.load(Ordering::SeqCst) != 0 {
+                                continue;
+                            }
+                            if st_ev.sleep_end_of_track.swap(false, Ordering::Relaxed) {
+                                st_ev.mpv.send(MpvCmd::SetPause(true));
+                                {
+                                    let mut s = st_ev.snapshot.write().await;
+                                    s.is_playing = false;
+                                    s.sleep_remaining_sec = None;
+                                }
+                                emit_snapshot(&st_ev).await;
                                 continue;
                             }
                             let next_idx = {
