@@ -92,28 +92,18 @@ jobs:
           if "OnBackPressedCallback" not in matxt:
               matxt = matxt.replace(
                   "class MainActivity : TauriActivity()",
-                  "import android.os.Bundle\nimport android.webkit.WebView\nimport androidx.activity.OnBackPressedCallback\n\nclass MainActivity : TauriActivity()",
+                  "import android.webkit.WebView\nimport androidx.activity.OnBackPressedCallback\n\nclass MainActivity : TauriActivity()",
                   1,
               )
               back_hook = """
-            private var tauriWebView: WebView? = null
             override fun onWebViewCreate(webView: WebView) {
               super.onWebViewCreate(webView)
-              tauriWebView = webView
-            }
-            override fun onCreate(savedInstanceState: Bundle?) {
-              super.onCreate(savedInstanceState)
               onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                  val wv = tauriWebView
-                  if (wv != null) {
-                    wv.evaluateJavascript("(function(){ return window.__scoutdeckHandleBack ? window.__scoutdeckHandleBack() : false; })()") { res ->
-                      if (res != "true") {
-                        moveTaskToBack(true)
-                      }
+                  webView.evaluateJavascript("(function(){ return window.__scoutdeckHandleBack ? window.__scoutdeckHandleBack() : false; })()") { res ->
+                    if (res != "true") {
+                      moveTaskToBack(true)
                     }
-                  } else {
-                    moveTaskToBack(true)
                   }
                 }
               })
