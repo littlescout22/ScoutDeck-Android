@@ -2816,8 +2816,8 @@ html.is-android body {
     top: 0;
     z-index: 35;
     height: auto !important;
-    min-height: 52px;
-    padding: max(8px, env(safe-area-inset-top, 0px)) 12px 8px !important;
+    min-height: 54px;
+    padding: max(28px, env(safe-area-inset-top, 28px)) 12px 8px !important;
     background: var(--bg-base);
     border-bottom: 1px solid var(--border);
     flex-wrap: nowrap;
@@ -2844,12 +2844,9 @@ html.is-android body {
     border-top: 1px solid var(--border) !important;
     background: var(--panel-bg) !important;
     display: grid !important;
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     padding: 4px 4px calc(6px + env(safe-area-inset-bottom, 0px)) !important;
     gap: 2px;
-  }
-  html[data-theme] body:not(.mini-mode) .nav-tab-desktop-only {
-    display: none !important;
   }
   html[data-theme] body:not(.mini-mode) .nav-tab {
     display: flex !important;
@@ -2864,6 +2861,9 @@ html.is-android body {
     border-bottom: none !important;
     background: transparent !important;
     color: var(--text-dim);
+  }
+  html[data-theme] body:not(.mini-mode) .nav-tab.nav-tab-desktop-only {
+    display: none !important;
   }
   html[data-theme] body:not(.mini-mode) .nav-tab.active {
     color: var(--accent) !important;
@@ -3048,16 +3048,23 @@ html.is-android body {
     order: 5;
   }
   /* Expanded Mobile Now Playing Sheet */
-  .vinyl-deck.mobile-expanded {
+  html[data-theme] body:not(.mini-mode) .vinyl-deck.mobile-expanded {
     position: fixed !important;
     inset: 0 !important;
     z-index: 60 !important;
     width: 100% !important;
     max-width: 100% !important;
     height: 100% !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 12px !important;
     border-radius: 0 !important;
+    border: none !important;
+    clip-path: none !important;
     overflow-y: auto !important;
-    padding: calc(14px + env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px)) !important;
+    padding: max(32px, env(safe-area-inset-top, 32px)) 16px calc(24px + env(safe-area-inset-bottom, 0px)) !important;
     background: var(--bg-base) !important;
   }
   .vinyl-deck.mobile-expanded .mobile-deck-toggle {

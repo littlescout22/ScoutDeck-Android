@@ -45,7 +45,7 @@
         <svg class="nav-tab-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9h-4v4h-2v-4H9V9h4V5h2v4h4v2z"/></svg>
         <span class="nav-tab-label">Плейлисты</span>
       </button>
-      <button class="nav-tab" data-view="offline" role="tab" aria-selected="false">
+      <button class="nav-tab nav-tab-desktop-only" data-view="offline" role="tab" aria-selected="false">
         <svg class="nav-tab-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
         <span class="nav-tab-label">Оффлайн</span>
       </button>
@@ -293,7 +293,7 @@
         <button id="btn-vk-browser" class="primary-btn" style="width:100%; padding:12px; font-size:14px;">Войти по QR-коду (через окно VK)</button>
         <p class="section-sub" style="margin:0 0 4px;">Рекомендуется: сканируй QR приложением VK на телефоне, без капчи и лимитов пароля.</p>
 
-        <details style="border-top:1px solid var(--border); padding-top:10px;">
+        <details id="vk-other-methods" style="border-top:1px solid var(--border); padding-top:10px;">
           <summary style="cursor:pointer; color:var(--text-dim); font-size:13px; user-select:none;">Другие способы: по паролю или токену</summary>
           <div style="display:flex; flex-direction:column; gap:10px; margin-top:10px;">
             <input id="vk-login-input" class="text-input" type="text" aria-label="Телефон или Email" placeholder="Телефон или Email" />
@@ -315,6 +315,27 @@
             </div>
           </div>
         </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- YouTube Mobile / Cookie Login Modal -->
+  <div id="yt-modal" class="eq-modal hidden" role="dialog" aria-modal="true" aria-labelledby="yt-modal-title">
+    <div class="eq-panel" style="max-width: 440px;">
+      <div class="eq-header">
+        <div>
+          <h3 id="yt-modal-title">Вход в YouTube Music</h3>
+          <p class="section-sub">Авторизация по Cookie с music.youtube.com</p>
+        </div>
+        <button id="btn-close-yt" class="glass-icon-btn" aria-label="Закрыть окно входа в YouTube">✕</button>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <button id="btn-yt-open-browser" type="button" class="secondary-btn" style="width:100%; padding:10px;">Открыть music.youtube.com в браузере</button>
+        <p class="section-sub" style="margin:0;">Вставьте строку Cookie из браузера (или скопируйте из десктопного ScoutDeck) с <code>SAPISID</code> внутри:</p>
+        <textarea id="yt-cookie-input" class="text-input" rows="4" aria-label="Cookie YouTube Music" placeholder="SAPISID=...; __Secure-3PAPISID=...; ..." style="resize:vertical; font-family:monospace; font-size:12px;"></textarea>
+        <p id="yt-login-err" class="section-sub" style="color:#ff7b91; min-height:16px;"></p>
+        <button id="btn-yt-cookie-submit" type="button" class="primary-btn" style="width:100%; padding:11px; background:linear-gradient(135deg, #ff3b5c, #d92648); color:#fff;">Войти по Cookie</button>
       </div>
     </div>
   </div>

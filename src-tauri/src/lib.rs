@@ -2443,6 +2443,48 @@ async fn open_yt_login(app: AppHandle, state: State<'_, Arc<AppState>>) -> Resul
 }
 
 #[tauri::command]
+async fn yt_login_cookie(
+    cookie: String,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let clean = cookie.trim().to_string();
+    if clean.is_empty() {
+        return Err("Вставьте строку Cookie от music.youtube.com".into());
+    }
+
+    let extract_cookie_val = |name: &str| -> Option<String> {
+        clean.split(';').find_map(|part| {
+            let trimmed = part.trim();
+            let (k, v) = trimmed.split_once('=')?;
+            if k.trim() == name && !v.trim().is_empty() {
+                Some(v.trim().to_string())
+            } else {
+                None
+            }
+        })
+    };
+
+    let sapisid = extract_cookie_val("SAPISID")
+        .or_else(|| extract_cookie_val("__Secure-3PAPISID"))
+        .or_else(|| extract_cookie_val("__Secure-1PAPISID"))
+        .ok_or_else(|| "В Cookie не найден SAPISID / __Secure-3PAPISID".to_string())?;
+
+    let proxy = state.config.read().await.proxies.yt.clone();
+    ytmusic::get_library_playlists(&clean, &sapisid, &proxy)
+        .await
+        .map_err(|e| format!("Не удалось войти с этими Cookie: {e}"))?;
+
+    {
+        let mut cfg = state.config.write().await;
+        cfg.yt_cookie = Some(clean);
+        cfg.yt_sapisid = Some(sapisid);
+        save_config(&cfg).map_err(|e| e.to_string())?;
+    }
+    let _ = state.app_handle.emit("yt-auth-changed", true);
+    Ok(())
+}
+
+#[tauri::command]
 async fn logout_yt(state: State<'_, Arc<AppState>>) -> Result<(), String> {
     {
         let mut cfg = state.config.write().await;
@@ -2961,6 +3003,7 @@ pub fn run() {
             vk_login_token,
             logout_vk,
             open_yt_login,
+            yt_login_cookie,
             logout_yt,
             check_for_update,
             install_update,

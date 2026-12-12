@@ -804,7 +804,7 @@ async function renderHome(force = false) {
   });
 
   document.getElementById('home-vk-login')?.addEventListener('click', openVkModal);
-  document.getElementById('home-yt-login')?.addEventListener('click', () => invoke('open_yt_login'));
+  document.getElementById('home-yt-login')?.addEventListener('click', openYtModal);
   document.getElementById('btn-all-playlists')?.addEventListener('click', () => switchView('playlists'));
   document.getElementById('btn-my-all')?.addEventListener('click', () => switchView('library'));
 
@@ -1036,7 +1036,7 @@ async function renderLibrary(force = false) {
         </div>
       </div>`;
     document.getElementById('lib-vk-login')?.addEventListener('click', openVkModal);
-    document.getElementById('lib-yt-login')?.addEventListener('click', () => invoke('open_yt_login'));
+    document.getElementById('lib-yt-login')?.addEventListener('click', openYtModal);
     return;
   }
 
@@ -1849,7 +1849,7 @@ async function renderSettings() {
     homeCache = null;
     renderSettings();
   });
-  document.getElementById('set-yt-login')?.addEventListener('click', () => invoke('open_yt_login'));
+  document.getElementById('set-yt-login')?.addEventListener('click', openYtModal);
   document.getElementById('set-yt-logout')?.addEventListener('click', async () => {
     await invoke('logout_yt');
     homeCache = null;
@@ -2145,6 +2145,11 @@ function openVkModal() {
   vk2faInput.value = '';
   vkCaptchaInput.value = '';
   vkCaptchaSid = null;
+  if (isAndroidEnv) {
+    document.getElementById('vk-other-methods')?.setAttribute('open', '');
+    const btnBrowser = document.getElementById('btn-vk-browser');
+    if (btnBrowser) btnBrowser.textContent = 'Открыть вход VK в браузере (для токена)';
+  }
   vkModal.classList.remove('hidden');
 }
 
@@ -2192,8 +2197,59 @@ btnVkSubmit?.addEventListener('click', async () => {
 });
 
 document.getElementById('btn-vk-browser')?.addEventListener('click', () => {
+  if (isAndroidEnv) {
+    const oauthUrl = 'https://oauth.vk.com/authorize?client_id=6121396&scope=audio,offline&redirect_uri=https://oauth.vk.com/blank.html&display=mobile&response_type=token';
+    invoke('open_external_url', { url: oauthUrl }).catch(() => window.open(oauthUrl, '_blank'));
+    showToast('Войдите в браузере, скопируйте ссылку из адресной строки и вставьте ниже');
+    return;
+  }
   vkModal.classList.add('hidden');
   invoke('open_vk_login');
+});
+
+const ytModal = document.getElementById('yt-modal');
+const ytCookieInput = document.getElementById('yt-cookie-input');
+const ytLoginErr = document.getElementById('yt-login-err');
+
+function openYtModal() {
+  if (!isAndroidEnv) {
+    invoke('open_yt_login').catch((err) => showToast('Ошибка входа YT: ' + err));
+    return;
+  }
+  if (ytLoginErr) ytLoginErr.textContent = '';
+  ytModal?.classList.remove('hidden');
+}
+
+document.getElementById('btn-close-yt')?.addEventListener('click', () => ytModal?.classList.add('hidden'));
+ytModal?.addEventListener('click', (e) => {
+  if (e.target === ytModal) ytModal.classList.add('hidden');
+});
+document.getElementById('btn-yt-open-browser')?.addEventListener('click', () => {
+  invoke('open_external_url', { url: 'https://music.youtube.com/' }).catch(() => {
+    window.open('https://music.youtube.com/', '_blank');
+  });
+});
+document.getElementById('btn-yt-cookie-submit')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const cookie = ytCookieInput?.value.trim() || '';
+  if (!cookie) {
+    if (ytLoginErr) ytLoginErr.textContent = 'Вставьте Cookie от music.youtube.com';
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = 'Проверка...';
+  if (ytLoginErr) ytLoginErr.textContent = '';
+  try {
+    await invoke('yt_login_cookie', { cookie });
+    ytModal?.classList.add('hidden');
+    if (ytCookieInput) ytCookieInput.value = '';
+    showToast('Вход в YouTube Music выполнен!');
+  } catch (err) {
+    if (ytLoginErr) ytLoginErr.textContent = String(err);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Войти по Cookie';
+  }
 });
 
 document.getElementById('btn-vk-token-submit')?.addEventListener('click', async () => {
@@ -2208,7 +2264,7 @@ document.getElementById('btn-vk-token-submit')?.addEventListener('click', async 
 
 btnYtChip.addEventListener('click', () => {
   if (homeCache?.yt_logged_in) switchView('settings');
-  else invoke('open_yt_login');
+  else openYtModal();
 });
 
 btnPlay.addEventListener('click', () => invoke('toggle_play'));
@@ -2631,6 +2687,10 @@ document.addEventListener('keydown', (e) => {
     }
     if (vkModal && !vkModal.classList.contains('hidden')) {
       vkModal.classList.add('hidden');
+      closed = true;
+    }
+    if (ytModal && !ytModal.classList.contains('hidden')) {
+      ytModal.classList.add('hidden');
       closed = true;
     }
     if (downloadsModal && !downloadsModal.classList.contains('hidden')) {
