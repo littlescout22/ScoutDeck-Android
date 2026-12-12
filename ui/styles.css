@@ -1033,16 +1033,16 @@ html[data-game-mode="true"] * {
 .volume-wrap {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: var(--text-dim);
-  min-width: 96px;
-  flex: 1 1 96px;
+  min-width: 110px;
+  flex: 1 1 110px;
   justify-content: flex-end;
 }
 
 .volume-slider {
   width: 100%;
-  max-width: 96px;
+  flex: 1;
   min-width: 56px;
 }
 
@@ -1816,7 +1816,6 @@ html[data-theme="cyber-deck"] .vinyl-deck {
   border: 1px solid var(--border);
   border-top: 2px solid var(--accent);
   background: linear-gradient(180deg, rgba(16, 24, 42, 0.96), rgba(8, 12, 22, 0.98));
-  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
 }
 html[data-theme="cyber-deck"] .vinyl-deck::before {
   content: "";
@@ -1833,7 +1832,6 @@ html[data-theme="cyber-deck"] .stage-main {
   order: 2;
   border-radius: 2px;
   border: 1px solid var(--border);
-  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
 }
 html[data-theme="cyber-deck"] .nav-capsule,
 html[data-theme="cyber-deck"] .nav-tab,
@@ -1842,6 +1840,9 @@ html[data-theme="cyber-deck"] .filter-segment,
 html[data-theme="cyber-deck"] .seg-control,
 html[data-theme="cyber-deck"] .seg-group,
 html[data-theme="cyber-deck"] .seg-btn,
+html[data-theme="cyber-deck"] .deck-mode-switch,
+html[data-theme="cyber-deck"] .deck-mode-btn,
+html[data-theme="cyber-deck"] .source-badge,
 html[data-theme="cyber-deck"] .service-chip,
 html[data-theme="cyber-deck"] .widget-card,
 html[data-theme="cyber-deck"] .card,
