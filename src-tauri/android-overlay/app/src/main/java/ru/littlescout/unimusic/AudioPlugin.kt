@@ -7,9 +7,13 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -18,6 +22,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewFeature
+import java.util.concurrent.Executor
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -69,6 +77,7 @@ class OpenUrlArgs {
 @InvokeArg
 class AuthWebArgs {
     lateinit var mode: String
+    var proxyPort: Int = 0
 }
 
 private object AuthState {
@@ -220,6 +229,7 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
     fun startAuthWebView(invoke: Invoke) {
         val args = invoke.parseArgs(AuthWebArgs::class.java)
         val mode = args.mode
+        val proxyPort = args.proxyPort
         AuthState.reset(mode)
 
         activity.runOnUiThread {
@@ -269,6 +279,14 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
             header.addView(titleView)
             header.addView(closeBtn)
 
+            val statusView = TextView(activity).apply {
+                setBackgroundColor(Color.parseColor("#1B1F2E"))
+                setTextColor(Color.parseColor("#FBBF24"))
+                textSize = 12f
+                setPadding(36, 16, 36, 16)
+                visibility = View.GONE
+            }
+
             val webView = WebView(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -291,16 +309,50 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
                 userAgentString = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
             }
 
-            fun tryExtractVkToken(url: String?): Boolean {
-                if (url == null) return false
-                val idx = url.indexOf("access_token=")
-                if (idx == -1) return false
-                val after = url.substring(idx + "access_token=".length)
-                val tok = after.split('&', '#', ' ').firstOrNull()?.trim() ?: ""
-                if (tok.isNotEmpty()) {
-                    AuthState.token = tok
+            val uiExecutor = Executor { cmd -> AudioBridge.mainHandler.post(cmd) }
+            var proxyApplied = false
+            var closed = false
+            val pollHandler = Handler(Looper.getMainLooper())
+            var vkSidSeenTicks = 0
+            var currentPageUrl: String? = null
+
+            fun tryExtractVkCookie(): Boolean {
+                if (closed || !AuthState.inProgress) return false
+                cm.flush()
+                val vkUrls = arrayOf(
+                    "https://vk.ru",
+                    "https://m.vk.ru",
+                    "https://login.vk.ru",
+                    "https://id.vk.ru",
+                    "https://vk.com",
+                    "https://login.vk.com"
+                )
+                val map = LinkedHashMap<String, String>()
+                for (u in vkUrls) {
+                    val raw = cm.getCookie(u) ?: continue
+                    for (part in raw.split(';')) {
+                        val kv = part.trim().split('=', limit = 2)
+                        if (kv.size == 2) {
+                            val k = kv[0].trim()
+                            val v = kv[1].trim()
+                            if (k.isNotEmpty() && v.isNotEmpty()) {
+                                map[k] = v
+                            }
+                        }
+                    }
+                }
+                if (map.containsKey("remixsid") || map.containsKey("remixnsid")) {
+                    vkSidSeenTicks += 1
+                    val cur = currentPageUrl ?: ""
+                    val stillOnAuthRedirect = cur.startsWith("https://id.vk.ru") || cur.startsWith("https://login.vk.ru")
+                    if (stillOnAuthRedirect && vkSidSeenTicks < 3) {
+                        return false
+                    }
+                    val cookieStr = map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+                    AuthState.cookie = cookieStr
                     AuthState.authType = "vk"
                     AuthState.inProgress = false
+                    closed = true
                     dialog.dismiss()
                     return true
                 }
@@ -308,54 +360,98 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
             }
 
             fun tryExtractYtCookie(url: String?): Boolean {
-                if (url == null) return false
-                if (!url.startsWith("https://music.youtube.com")) return false
+                if (closed || !AuthState.inProgress) return false
+                val targetUrl = url ?: currentPageUrl ?: ""
+                if (!targetUrl.startsWith("https://music.youtube.com") && cm.getCookie("https://music.youtube.com") == null) {
+                    return false
+                }
                 cm.flush()
-                val cookieStr = cm.getCookie("https://music.youtube.com") ?: return false
-                val parts = cookieStr.split(';')
+                val raw = cm.getCookie("https://music.youtube.com") ?: return false
+                val map = LinkedHashMap<String, String>()
                 var sapisid: String? = null
-                for (p in parts) {
-                    val kv = p.trim().split('=', limit = 2)
+                for (part in raw.split(';')) {
+                    val kv = part.trim().split('=', limit = 2)
                     if (kv.size == 2) {
                         val k = kv[0].trim()
                         val v = kv[1].trim()
-                        if ((k == "SAPISID" || k == "__Secure-3PAPISID" || k == "__Secure-1PAPISID") && v.isNotEmpty()) {
-                            sapisid = v
-                            break
+                        if (k.isNotEmpty() && v.isNotEmpty()) {
+                            map[k] = v
+                            if (k == "SAPISID" || k == "__Secure-3PAPISID" || k == "__Secure-1PAPISID") {
+                                if (sapisid == null || k == "SAPISID") {
+                                    sapisid = v
+                                }
+                            }
                         }
                     }
                 }
-                if (sapisid != null) {
+                if (sapisid != null && targetUrl.startsWith("https://music.youtube.com")) {
+                    val cookieStr = map.entries.joinToString("; ") { "${it.key}=${it.value}" }
                     AuthState.cookie = cookieStr
                     AuthState.sapisid = sapisid
                     AuthState.authType = "yt"
                     AuthState.inProgress = false
+                    closed = true
                     dialog.dismiss()
                     return true
                 }
                 return false
             }
 
+            val pollRunnable = object : Runnable {
+                override fun run() {
+                    if (closed || !AuthState.inProgress) return
+                    val done = if (mode == "vk") {
+                        tryExtractVkCookie()
+                    } else {
+                        tryExtractYtCookie(currentPageUrl)
+                    }
+                    if (!done && !closed && AuthState.inProgress) {
+                        pollHandler.postDelayed(this, 800)
+                    }
+                }
+            }
+
             webView.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                    val u = request?.url?.toString()
-                    if (mode == "vk" && tryExtractVkToken(u)) {
+                    val u = request?.url?.toString() ?: return false
+                    if (!u.startsWith("http://") && !u.startsWith("https://")) {
+                        // Prevent ERR_UNKNOWN_URL_SCHEME on vk:// or intent:// links
                         return true
                     }
+                    currentPageUrl = u
                     return false
+                }
+
+                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    currentPageUrl = url
+                    statusView.visibility = View.GONE
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    currentPageUrl = url
                     if (mode == "vk") {
-                        tryExtractVkToken(url)
+                        tryExtractVkCookie()
                     } else if (mode == "yt") {
                         tryExtractYtCookie(url)
+                    }
+                }
+
+                override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true) {
+                        val desc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) error?.description?.toString() ?: "" else ""
+                        val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) error?.errorCode ?: 0 else 0
+                        statusView.text = "Сеть: $desc ($code). Если вход не открывается — включите VPN или вставьте cookie вручную."
+                        statusView.visibility = View.VISIBLE
                     }
                 }
             }
 
             dialog.setOnCancelListener {
+                closed = true
+                pollHandler.removeCallbacks(pollRunnable)
                 if (AuthState.inProgress) {
                     AuthState.error = "Вход отменён"
                     AuthState.inProgress = false
@@ -363,6 +459,13 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
             }
 
             dialog.setOnDismissListener {
+                closed = true
+                pollHandler.removeCallbacks(pollRunnable)
+                if (proxyApplied && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                    try {
+                        ProxyController.getInstance().clearProxyOverride(uiExecutor) {}
+                    } catch (_: Exception) {}
+                }
                 webView.destroy()
                 if (AuthState.activeDialog === dialog) {
                     AuthState.activeDialog = null
@@ -370,16 +473,41 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
             }
 
             root.addView(header)
+            root.addView(statusView)
             root.addView(webView)
             dialog.setContentView(root)
             dialog.show()
 
             val startUrl = if (mode == "vk") {
-                "https://oauth.vk.com/authorize?client_id=6121396&scope=audio,offline&redirect_uri=https://oauth.vk.com/blank.html&display=mobile&response_type=token"
+                "https://vk.ru/"
             } else {
                 "https://accounts.google.com/ServiceLogin?continue=https://music.youtube.com/"
             }
-            webView.loadUrl(startUrl)
+
+            if (mode == "yt" && proxyPort > 0 && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                try {
+                    val proxyConfig = ProxyConfig.Builder()
+                        .addProxyRule("127.0.0.1:$proxyPort")
+                        .addBypassRule("localhost")
+                        .addBypassRule("127.0.0.1")
+                        .addBypassRule("*.localhost")
+                        .addBypassRule("<-loopback>")
+                        .build()
+                    proxyApplied = true
+                    ProxyController.getInstance().setProxyOverride(proxyConfig, uiExecutor) {
+                        if (!closed) {
+                            webView.loadUrl(startUrl)
+                        }
+                    }
+                } catch (_: Exception) {
+                    proxyApplied = false
+                    webView.loadUrl(startUrl)
+                }
+            } else {
+                webView.loadUrl(startUrl)
+            }
+
+            pollHandler.postDelayed(pollRunnable, 1000)
         }
 
         invoke.resolve()

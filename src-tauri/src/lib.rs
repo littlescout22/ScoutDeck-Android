@@ -2194,10 +2194,18 @@ async fn run_android_auth_flow(
         .ok_or_else(|| "Android-плагин не инициализирован".to_string())?;
     let handle = ah.0.clone();
 
+    let proxy_port = if mode == "yt" {
+        crate::yt_fallback::ensure_tls_fragmenter()
+            .await
+            .unwrap_or(0)
+    } else {
+        0
+    };
+
     handle
         .run_mobile_plugin::<serde_json::Value>(
             "startAuthWebView",
-            serde_json::json!({ "mode": mode }),
+            serde_json::json!({ "mode": mode, "proxyPort": proxy_port }),
         )
         .map_err(|e| format!("Не удалось открыть окно авторизации: {e}"))?;
 
@@ -2220,7 +2228,30 @@ async fn run_android_auth_flow(
             }
 
             if mode == "vk" {
-                if let Some(tok) = val
+                if let Some(cookie_str) = val
+                    .get("cookie")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    let proxy = state.config.read().await.proxies.vk.clone();
+                    match vkmusic::fetch_web_token(cookie_str, &proxy).await {
+                        Ok((tok, uid)) => {
+                            let mut cfg = state.config.write().await;
+                            cfg.vk_cookie = Some(cookie_str.to_string());
+                            cfg.vk_token = Some(tok);
+                            if uid.is_some() {
+                                cfg.vk_user_id = uid;
+                            }
+                            let _ = save_config(&cfg);
+                            drop(cfg);
+                            let _ = state.app_handle.emit("vk-auth-changed", true);
+                        }
+                        Err(e) => {
+                            eprintln!("[android-vk-auth] fetch_web_token error: {e:#}");
+                            let _ = state.app_handle.emit("vk-auth-changed", false);
+                        }
+                    }
+                } else if let Some(tok) = val
                     .get("token")
                     .and_then(|v| v.as_str())
                     .filter(|s| !s.is_empty())
