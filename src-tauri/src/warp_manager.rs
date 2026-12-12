@@ -601,17 +601,20 @@ impl WarpManager {
         let mut last_err = String::from("Не удалось подключиться к Cloudflare WARP");
         let mut tried_reregister = false;
         let warp_budget_start = std::time::Instant::now();
+        let original_cfg = std::fs::read_to_string(&cfg_path).ok();
 
         for (label, prof) in attempts {
-            if warp_budget_start.elapsed() >= std::time::Duration::from_secs(7) {
+            if warp_budget_start.elapsed() >= std::time::Duration::from_secs(20) {
                 self.push_log(
                     app,
-                    "[warp] Бюджет времени на usque (7с) исчерпан — переход на резервный канал.",
+                    "[warp] Бюджет времени на usque (20с) исчерпан — переход на резервный канал.",
                 );
                 break;
             }
             if let Some(ep) = prof.endpoint.as_deref() {
                 let _ = patch_config_endpoint(&cfg_path, ep);
+            } else if let Some(orig) = original_cfg.as_deref() {
+                let _ = std::fs::write(&cfg_path, orig);
             }
             self.kill_child();
 
@@ -721,10 +724,10 @@ impl WarpManager {
                 });
             }
 
-            // Wait up to 1.4 seconds per attempt so multiple endpoints fit inside the 7s budget
+            // Wait up to 3.2 seconds per attempt for slower ISPs/handshakes; fast connections break immediately
             let mut connected = false;
             let mut exited_early = false;
-            for _ in 0..7 {
+            for _ in 0..16 {
                 if connected_flag.load(Ordering::Relaxed) {
                     connected = true;
                     break;
@@ -772,7 +775,7 @@ impl WarpManager {
                     .map(|g| g.clone())
                     .unwrap_or_default();
                 last_err = if detail.is_empty() {
-                    format!("{label}: таймаут MASQUE (1.4с)")
+                    format!("{label}: таймаут MASQUE (3.2с)")
                 } else {
                     format!("{label}: таймаут MASQUE — {detail}")
                 };
@@ -793,6 +796,9 @@ impl WarpManager {
             }
         }
 
+        if let Some(orig) = original_cfg.as_deref() {
+            let _ = std::fs::write(&cfg_path, orig);
+        }
         self.activate_no_warp_fallback(app, &last_err).await
     }
 }
@@ -804,12 +810,17 @@ async fn verify_youtube_through_socks(port: u16) -> bool {
     };
     let Ok(client) = reqwest::Client::builder()
         .proxy(proxy)
-        .timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(4))
         .user_agent("Mozilla/5.0")
         .build()
     else {
         return false;
     };
+    if let Ok(resp) = client.get("https://www.youtube.com/generate_204").send().await {
+        if resp.status().as_u16() < 500 {
+            return true;
+        }
+    }
     match client.head("https://www.youtube.com").send().await {
         Ok(resp) => resp.status().as_u16() < 500,
         Err(_) => false,

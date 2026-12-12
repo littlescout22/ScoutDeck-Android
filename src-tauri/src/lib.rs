@@ -35,8 +35,6 @@ struct AppState {
     recent_tracks: Arc<RwLock<Vec<Track>>>,
     last_playlist: Arc<RwLock<Option<Playlist>>>,
     sleep_deadline: Arc<RwLock<Option<std::time::Instant>>>,
-    sleep_end_of_track: AtomicBool,
-    sleep_restore_vol: Mutex<Option<f64>>,
     stream_cache: Arc<RwLock<StreamCacheMap>>,
     caching_in_progress: Arc<Mutex<std::collections::HashSet<String>>>,
     download_queue: Arc<Mutex<Vec<DownloadItem>>>,
@@ -515,19 +513,16 @@ async fn play_track_at_index(state: &AppState, index: usize) -> Result<(), Strin
         let state_gen_ref = state.app_handle.state::<Arc<AppState>>().inner().clone();
 
         tauri::async_runtime::spawn(async move {
-            // Wait until current track reaches 30% progress (or 15s if duration unknown) for smart pre-fetch
-            for _ in 0..120 {
+            // Wait until current track finishes initial buffering (or max 2.5s) so we don't steal bandwidth at startup
+            for _ in 0..10 {
                 if state_gen_ref.play_generation.load(Ordering::SeqCst) != gen_arc {
                     return;
                 }
-                let (pos, dur, buffering) = {
-                    let s = snap_arc.read().await;
-                    (s.position, s.duration, s.is_buffering)
-                };
-                if !buffering && ((dur > 10.0 && pos >= dur * 0.30) || (dur <= 10.0 && pos >= 15.0)) {
+                let buffering = snap_arc.read().await.is_buffering;
+                if !buffering {
                     break;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             }
             if state_gen_ref.play_generation.load(Ordering::SeqCst) != gen_arc {
                 return;
@@ -636,6 +631,35 @@ async fn reset_warp_config(
     {
         let mut cfg = state.config.write().await;
         cfg.warp_profile = None;
+        let _ = save_config(&cfg);
+    }
+    Ok(state.warp.get_status().await)
+}
+
+#[tauri::command]
+async fn reconnect_warp(
+    state: State<'_, Arc<AppState>>,
+) -> Result<warp_manager::WarpStatus, String> {
+    state.warp.stop(Some(&state.app_handle)).await;
+    let fallback_proxy = {
+        let mut cfg = state.config.write().await;
+        cfg.warp_profile = None;
+        let _ = save_config(&cfg);
+        let url = cfg.proxies.yt.url.trim().to_string();
+        if url.is_empty() { None } else { Some(url) }
+    };
+    state.stream_cache.write().await.clear();
+    if let Ok(Some(new_prof)) = state
+        .warp
+        .ensure_running(
+            Some(&state.app_handle),
+            fallback_proxy.as_deref(),
+            None,
+        )
+        .await
+    {
+        let mut cfg = state.config.write().await;
+        cfg.warp_profile = Some(new_prof);
         let _ = save_config(&cfg);
     }
     Ok(state.warp.get_status().await)
@@ -785,6 +809,68 @@ async fn enqueue_track(track: Track, state: State<'_, Arc<AppState>>) -> Result<
 }
 
 #[tauri::command]
+async fn enqueue_next(track: Track, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    {
+        let mut snap = state.snapshot.write().await;
+        if let Some(cur_idx) = snap.queue_index {
+            let insert_at = (cur_idx + 1).min(snap.queue.len());
+            snap.queue.insert(insert_at, track);
+        } else {
+            snap.queue.push(track);
+        }
+    }
+    emit_snapshot(&state).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn remove_from_queue(index: usize, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    {
+        let mut snap = state.snapshot.write().await;
+        if index < snap.queue.len() {
+            snap.queue.remove(index);
+            if snap.queue.is_empty() {
+                snap.queue_index = None;
+            } else if let Some(cur_idx) = snap.queue_index {
+                if index < cur_idx {
+                    snap.queue_index = Some(cur_idx - 1);
+                } else if index == cur_idx && cur_idx >= snap.queue.len() {
+                    snap.queue_index = Some(snap.queue.len() - 1);
+                }
+            }
+        }
+    }
+    emit_snapshot(&state).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn clear_queue(keep_current: bool, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    {
+        let mut snap = state.snapshot.write().await;
+        if keep_current {
+            if let Some(cur_idx) = snap.queue_index {
+                if let Some(cur_track) = snap.queue.get(cur_idx).cloned() {
+                    snap.queue = vec![cur_track];
+                    snap.queue_index = Some(0);
+                } else {
+                    snap.queue.clear();
+                    snap.queue_index = None;
+                }
+            } else {
+                snap.queue.clear();
+                snap.queue_index = None;
+            }
+        } else {
+            snap.queue.clear();
+            snap.queue_index = None;
+        }
+    }
+    emit_snapshot(&state).await;
+    Ok(())
+}
+
+#[tauri::command]
 async fn get_recent(state: State<'_, Arc<AppState>>) -> Result<Vec<Track>, String> {
     Ok(state.recent_tracks.read().await.clone())
 }
@@ -795,25 +881,18 @@ async fn get_last_playlist(state: State<'_, Arc<AppState>>) -> Result<Option<Pla
 }
 
 #[tauri::command]
-async fn set_sleep_timer(minutes: i64, state: State<'_, Arc<AppState>>) -> Result<(), String> {
-    if minutes == 0 {
-        *state.sleep_deadline.write().await = None;
-        state.sleep_end_of_track.store(false, Ordering::Relaxed);
-        if let Some(orig) = state.sleep_restore_vol.lock().await.take() {
-            state.mpv.send(MpvCmd::SetVolume(orig));
-            state.snapshot.write().await.volume = orig;
+async fn set_sleep_timer(minutes: u64, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    {
+        let mut dl = state.sleep_deadline.write().await;
+        if minutes == 0 {
+            *dl = None;
+        } else {
+            *dl = Some(std::time::Instant::now() + std::time::Duration::from_secs(minutes * 60));
         }
-        state.snapshot.write().await.sleep_remaining_sec = None;
-    } else if minutes < 0 {
-        *state.sleep_deadline.write().await = None;
-        state.sleep_end_of_track.store(true, Ordering::Relaxed);
-        state.snapshot.write().await.sleep_remaining_sec = Some(0);
-    } else {
-        state.sleep_end_of_track.store(false, Ordering::Relaxed);
-        let secs = (minutes as u64) * 60;
-        *state.sleep_deadline.write().await =
-            Some(std::time::Instant::now() + std::time::Duration::from_secs(secs));
-        state.snapshot.write().await.sleep_remaining_sec = Some(secs);
+    }
+    {
+        let mut snap = state.snapshot.write().await;
+        snap.sleep_remaining_sec = if minutes == 0 { None } else { Some(minutes * 60) };
     }
     emit_snapshot(&state).await;
     Ok(())
@@ -1188,22 +1267,87 @@ async fn toggle_play(state: State<'_, Arc<AppState>>) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-async fn next_track(state: State<'_, Arc<AppState>>) -> Result<(), String> {
-    let next_idx = {
+async fn advance_or_auto_wave(state: &Arc<AppState>, stop_on_empty: bool) -> Result<(), String> {
+    let (next_idx, cur_track, existing_ids) = {
         let snap = state.snapshot.read().await;
-        pick_next_index(&snap)
+        let ids: std::collections::HashSet<String> =
+            snap.queue.iter().map(|t| t.id.clone()).collect();
+        (pick_next_index(&snap), snap.current_track.clone(), ids)
     };
     if let Some(idx) = next_idx {
-        play_track_at_index(&state, idx).await?;
-    } else {
-        state.mpv.send(MpvCmd::Stop);
-        let mut snap = state.snapshot.write().await;
-        snap.is_playing = false;
-        drop(snap);
-        emit_snapshot(&state).await;
+        return play_track_at_index(state, idx).await;
     }
+
+    let cfg = state.config.read().await.clone();
+    if cfg.auto_wave {
+        if let Some(cur) = cur_track {
+            let mut candidates: Vec<Track> = Vec::new();
+            match cur.source {
+                Source::Yt => {
+                    let radio_id = format!("RD{}", cur.id);
+                    if let Ok(list) = ytmusic::get_playlist_tracks(
+                        &radio_id,
+                        cfg.yt_cookie.as_deref(),
+                        cfg.yt_sapisid.as_deref(),
+                        &cfg.proxies.yt,
+                    )
+                    .await
+                    {
+                        candidates = list;
+                    }
+                    if candidates.is_empty() {
+                        if let Some(tok) = cfg.vk_token.as_deref() {
+                            if let Ok(list) = vkmusic::get_recommendations(tok, 15, &cfg.proxies.vk).await {
+                                candidates = list;
+                            }
+                        }
+                    }
+                }
+                Source::Vk => {
+                    if let Some(tok) = cfg.vk_token.as_deref() {
+                        if let Ok(list) = vkmusic::get_recommendations(tok, 15, &cfg.proxies.vk).await {
+                            candidates = list;
+                        }
+                    }
+                    if candidates.is_empty() {
+                        if let Ok(list) = ytmusic::get_charts(&cfg.proxies.yt).await {
+                            candidates = list;
+                        }
+                    }
+                }
+            }
+
+            let fresh: Vec<Track> = candidates
+                .into_iter()
+                .filter(|t| !existing_ids.contains(&t.id))
+                .take(10)
+                .collect();
+
+            if !fresh.is_empty() {
+                let start_idx = {
+                    let mut snap = state.snapshot.write().await;
+                    let idx = snap.queue.len();
+                    snap.queue.extend(fresh);
+                    idx
+                };
+                return play_track_at_index(state, start_idx).await;
+            }
+        }
+    }
+
+    if stop_on_empty {
+        state.mpv.send(MpvCmd::Stop);
+    }
+    let mut snap = state.snapshot.write().await;
+    snap.is_playing = false;
+    drop(snap);
+    emit_snapshot(state).await;
     Ok(())
+}
+
+#[tauri::command]
+async fn next_track(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    advance_or_auto_wave(&state, true).await
 }
 
 #[tauri::command]
@@ -1596,6 +1740,224 @@ async fn toggle_like(track: Track, state: State<'_, Arc<AppState>>) -> Result<bo
     Ok(new_liked)
 }
 
+#[derive(serde::Serialize)]
+struct SavedYtResult {
+    playlist_id: String,
+    playlist_title: String,
+    matched_title: String,
+}
+
+#[tauri::command]
+async fn save_track_to_yt_playlist(
+    track: Track,
+    state: State<'_, Arc<AppState>>,
+) -> Result<SavedYtResult, String> {
+    let cfg = state.config.read().await.clone();
+    let cookie = cfg
+        .yt_cookie
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "Войдите в YouTube Music, чтобы сохранять треки в свой плейлист".to_string())?;
+    let sapisid = cfg
+        .yt_sapisid
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "Войдите в YouTube Music заново (нет SAPISID)".to_string())?;
+
+    let (video_id, matched_title) = match track.source {
+        Source::Yt => (track.id.clone(), track.title.clone()),
+        Source::Vk => {
+            let query = format!("{} {}", track.artist, track.title);
+            let hits = ytmusic::search(&query, &cfg.proxies.yt)
+                .await
+                .map_err(|e| format!("Не удалось найти трек в YouTube: {e}"))?;
+            let best = hits
+                .into_iter()
+                .next()
+                .ok_or_else(|| format!("Трек «{}» не найден в YouTube Music", track.title))?;
+            (best.id, best.title)
+        }
+    };
+
+    let saved_title = "ScoutDeck Saved";
+    let mut playlist_id = cfg.saved_yt_playlist_id.clone();
+
+    if playlist_id.is_none() {
+        if let Ok(pls) = ytmusic::get_library_playlists(cookie, sapisid, &cfg.proxies.yt).await {
+            if let Some(existing) = pls
+                .into_iter()
+                .find(|p| p.title.eq_ignore_ascii_case(saved_title))
+            {
+                playlist_id = Some(existing.id);
+            }
+        }
+    }
+
+    let final_pl_id = match playlist_id {
+        Some(id) => id,
+        None => ytmusic::create_playlist(
+            saved_title,
+            "Сохранённые треки из ScoutDeck",
+            cookie,
+            sapisid,
+            &cfg.proxies.yt,
+        )
+        .await
+        .map_err(|e| format!("Не удалось создать плейлист YouTube: {e}"))?,
+    };
+
+    if cfg.saved_yt_playlist_id.as_deref() != Some(final_pl_id.as_str()) {
+        let mut cfg_mut = state.config.write().await;
+        cfg_mut.saved_yt_playlist_id = Some(final_pl_id.clone());
+        let _ = save_config(&cfg_mut);
+    }
+
+    ytmusic::add_to_playlist(&final_pl_id, &video_id, cookie, sapisid, &cfg.proxies.yt)
+        .await
+        .map_err(|e| format!("Не удалось добавить в плейлист YouTube: {e}"))?;
+
+    Ok(SavedYtResult {
+        playlist_id: final_pl_id,
+        playlist_title: saved_title.to_string(),
+        matched_title,
+    })
+}
+
+#[tauri::command]
+async fn remove_track_from_yt_playlist(
+    playlist_id: String,
+    track: Track,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let cfg = state.config.read().await.clone();
+    let cookie = cfg
+        .yt_cookie
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "Войдите в YouTube Music".to_string())?;
+    let sapisid = cfg
+        .yt_sapisid
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "Войдите в YouTube Music заново (нет SAPISID)".to_string())?;
+
+    ytmusic::remove_from_playlist(
+        &playlist_id,
+        &track.id,
+        track.access_key.as_deref(),
+        cookie,
+        sapisid,
+        &cfg.proxies.yt,
+    )
+    .await
+    .map_err(|e| format!("Не удалось удалить трек из плейлиста YouTube: {e}"))
+}
+
+#[tauri::command]
+async fn get_saved_yt_playlist(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Option<Playlist>, String> {
+    let cfg = state.config.read().await.clone();
+    let (Some(cookie), Some(sapisid)) = (
+        cfg.yt_cookie.as_deref().filter(|s| !s.trim().is_empty()),
+        cfg.yt_sapisid.as_deref().filter(|s| !s.trim().is_empty()),
+    ) else {
+        return Ok(None);
+    };
+
+    if let Ok(pls) = ytmusic::get_library_playlists(cookie, sapisid, &cfg.proxies.yt).await {
+        if let Some(saved_id) = cfg.saved_yt_playlist_id.as_deref() {
+            if let Some(found) = pls.iter().find(|p| {
+                p.id.strip_prefix("VL").unwrap_or(&p.id) == saved_id.strip_prefix("VL").unwrap_or(saved_id)
+            }) {
+                return Ok(Some(found.clone()));
+            }
+        }
+        if let Some(found) = pls
+            .into_iter()
+            .find(|p| p.title.eq_ignore_ascii_case("ScoutDeck Saved"))
+        {
+            return Ok(Some(found));
+        }
+    }
+
+    if let Some(saved_id) = cfg.saved_yt_playlist_id {
+        return Ok(Some(Playlist {
+            id: saved_id,
+            source: Source::Yt,
+            title: "ScoutDeck Saved".to_string(),
+            subtitle: "Сохранённый плейлист YouTube".to_string(),
+            cover_url: None,
+            track_count: None,
+            owner_id: None,
+            access_key: None,
+        }));
+    }
+
+    Ok(None)
+}
+
+#[tauri::command]
+async fn save_track_to_vk(
+    track: Track,
+    state: State<'_, Arc<AppState>>,
+) -> Result<String, String> {
+    let cfg = state.config.read().await.clone();
+    let token = ensure_vk_token(&state).await?;
+
+    match track.source {
+        Source::Vk => {
+            let owner_id = track
+                .owner_id
+                .ok_or_else(|| "У трека VK отсутствует owner_id".to_string())?;
+            let audio_id = track.id.split('_').nth(1).unwrap_or(&track.id);
+            vkmusic::add_track_to_vk(&token, owner_id, audio_id, &cfg.proxies.vk)
+                .await
+                .map_err(|e| format!("Ошибка добавления в VK: {e}"))?;
+            Ok(track.title)
+        }
+        Source::Yt => {
+            let query = format!("{} {}", track.artist, track.title);
+            let hits = vkmusic::search(&token, &query, 3, &cfg.proxies.vk)
+                .await
+                .map_err(|e| format!("Поиск в VK не удался: {e}"))?;
+            let best = hits
+                .into_iter()
+                .next()
+                .ok_or_else(|| format!("Трек «{}» не найден в VK Музыке", track.title))?;
+            let owner_id = best
+                .owner_id
+                .ok_or_else(|| "У найденного трека VK нет owner_id".to_string())?;
+            let audio_id = best.id.split('_').nth(1).unwrap_or(&best.id);
+            vkmusic::add_track_to_vk(&token, owner_id, audio_id, &cfg.proxies.vk)
+                .await
+                .map_err(|e| format!("Ошибка добавления в VK: {e}"))?;
+            Ok(best.title)
+        }
+    }
+}
+
+#[tauri::command]
+async fn get_vk_selections(state: State<'_, Arc<AppState>>) -> Result<Vec<Playlist>, String> {
+    let cfg = state.config.read().await.clone();
+    let token = ensure_vk_token(&state).await?;
+    vkmusic::get_selections_playlists(&token, &cfg.proxies.vk)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_yt_selections(state: State<'_, Arc<AppState>>) -> Result<Vec<Playlist>, String> {
+    let cfg = state.config.read().await.clone();
+    ytmusic::get_explore_playlists(
+        cfg.yt_cookie.as_deref(),
+        cfg.yt_sapisid.as_deref(),
+        &cfg.proxies.yt,
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[cfg(not(target_os = "android"))]
 #[tauri::command]
 async fn check_for_update() -> Result<updater::UpdateInfo, String> {
@@ -1620,14 +1982,77 @@ struct AndroidUpdateInfo {
 #[cfg(target_os = "android")]
 #[tauri::command]
 async fn check_for_update() -> Result<AndroidUpdateInfo, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let client = reqwest::Client::builder()
+        .user_agent("ScoutDeck-Android-Updater/2.0")
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let resp = client
+        .get("https://api.github.com/repos/littlescout22/ScoutDeck/releases/latest")
+        .send()
+        .await
+        .map_err(|e| format!("Ошибка сети: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("GitHub API HTTP {}", resp.status()));
+    }
+
+    let rel: serde_json::Value = resp.json().await.map_err(|e| format!("JSON: {e}"))?;
+    let tag = rel.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
+    let latest_clean = tag.trim_start_matches('v').to_string();
+    let parse_ver = |raw: &str| -> (u64, u64, u64) {
+        let mut parts = raw.trim_start_matches('v').split(['.', '-', '+']);
+        let maj = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        let min = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        let pat = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        (maj, min, pat)
+    };
+    let has_update = parse_ver(&latest_clean) > parse_ver(&current);
+
+    let apk_asset = rel
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| {
+            arr.iter().find(|a| {
+                a.get("name")
+                    .and_then(|n| n.as_str())
+                    .map(|n| n.to_ascii_lowercase().ends_with(".apk"))
+                    .unwrap_or(false)
+            })
+        });
+
+    let download_url = apk_asset
+        .and_then(|a| a.get("browser_download_url"))
+        .and_then(|u| u.as_str())
+        .map(|s| s.to_string());
+    let asset_name = apk_asset
+        .and_then(|a| a.get("name"))
+        .and_then(|n| n.as_str())
+        .map(|s| s.to_string());
+    let release_html = rel
+        .get("html_url")
+        .and_then(|u| u.as_str())
+        .unwrap_or("https://github.com/littlescout22/ScoutDeck/releases")
+        .to_string();
+
     Ok(AndroidUpdateInfo {
-        has_update: false,
-        current_version: env!("CARGO_PKG_VERSION").to_string(),
-        latest_version: env!("CARGO_PKG_VERSION").to_string(),
-        release_notes: String::new(),
-        download_url: None,
-        asset_name: None,
-        html_url: "https://github.com/littlescout22/ScoutDeck/releases".to_string(),
+        has_update,
+        current_version: current,
+        latest_version: if latest_clean.is_empty() {
+            tag.to_string()
+        } else {
+            latest_clean
+        },
+        release_notes: rel
+            .get("body")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        download_url: download_url.clone(),
+        asset_name,
+        html_url: download_url.unwrap_or(release_html),
         can_auto_install: false,
     })
 }
@@ -1635,6 +2060,8 @@ async fn check_for_update() -> Result<AndroidUpdateInfo, String> {
 #[cfg(not(target_os = "android"))]
 #[tauri::command]
 async fn install_update(download_url: String, app: AppHandle) -> Result<(), String> {
+    app.state::<Arc<AppState>>().mpv.force_kill();
+    app.state::<Arc<AppState>>().warp.kill_child();
     updater::download_and_install_update(app, download_url)
         .await
         .map_err(|e| format!("{e:#}"))
@@ -1642,8 +2069,8 @@ async fn install_update(download_url: String, app: AppHandle) -> Result<(), Stri
 
 #[cfg(target_os = "android")]
 #[tauri::command]
-async fn install_update(_download_url: String, _app: AppHandle) -> Result<(), String> {
-    Err("На Android скачивайте APK вручную со страницы релизов GitHub".to_string())
+async fn install_update(download_url: String, app: AppHandle) -> Result<(), String> {
+    open_external_url(download_url, app).await
 }
 
 #[tauri::command]
@@ -2016,35 +2443,6 @@ async fn open_yt_login(app: AppHandle, state: State<'_, Arc<AppState>>) -> Resul
 }
 
 #[tauri::command]
-async fn yt_login_cookie(cookie: String, state: State<'_, Arc<AppState>>) -> Result<(), String> {
-    let trimmed = cookie.trim().to_string();
-    if trimmed.is_empty() {
-        return Err("Вставьте строку Cookie из YouTube Music".to_string());
-    }
-    let mut sapisid: Option<String> = None;
-    for part in trimmed.split(';') {
-        let kv = part.trim();
-        if let Some(v) = kv.strip_prefix("SAPISID=").or_else(|| kv.strip_prefix("__Secure-3PAPISID=")) {
-            if !v.is_empty() {
-                sapisid = Some(v.to_string());
-                break;
-            }
-        }
-    }
-    let sap = sapisid.ok_or_else(|| {
-        "В Cookie не найден SAPISID или __Secure-3PAPISID (скопируйте полный заголовок Cookie с music.youtube.com)".to_string()
-    })?;
-    {
-        let mut cfg = state.config.write().await;
-        cfg.yt_cookie = Some(trimmed);
-        cfg.yt_sapisid = Some(sap);
-        save_config(&cfg).map_err(|e| e.to_string())?;
-    }
-    let _ = state.app_handle.emit("yt-auth-changed", true);
-    Ok(())
-}
-
-#[tauri::command]
 async fn logout_yt(state: State<'_, Arc<AppState>>) -> Result<(), String> {
     {
         let mut cfg = state.config.write().await;
@@ -2140,8 +2538,6 @@ pub fn run() {
                 recent_tracks: Arc::new(RwLock::new(last_sess.recent_tracks)),
                 last_playlist: Arc::new(RwLock::new(last_sess.last_playlist)),
                 sleep_deadline: Arc::new(RwLock::new(None)),
-                sleep_end_of_track: AtomicBool::new(false),
-                sleep_restore_vol: Mutex::new(None),
                 stream_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
                 caching_in_progress: Arc::new(Mutex::new(std::collections::HashSet::new())),
                 download_queue: Arc::new(Mutex::new(Vec::new())),
@@ -2229,7 +2625,7 @@ pub fn run() {
                 }
             });
 
-            // Sleep timer background ticker with 15-second smooth fade-out
+            // Sleep timer background ticker
             let st_sleep = state.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
@@ -2240,31 +2636,14 @@ pub fn run() {
                         if now >= target {
                             *st_sleep.sleep_deadline.write().await = None;
                             st_sleep.mpv.send(MpvCmd::SetPause(true));
-                            let restore_v = st_sleep.sleep_restore_vol.lock().await.take();
                             {
                                 let mut s = st_sleep.snapshot.write().await;
                                 s.is_playing = false;
                                 s.sleep_remaining_sec = None;
-                                if let Some(v) = restore_v {
-                                    s.volume = v;
-                                    st_sleep.mpv.send(MpvCmd::SetVolume(v));
-                                }
                             }
                             emit_snapshot(&st_sleep).await;
                         } else {
                             let rem = target.duration_since(now).as_secs();
-                            if rem <= 15 {
-                                let base_vol = {
-                                    let mut rv = st_sleep.sleep_restore_vol.lock().await;
-                                    if rv.is_none() {
-                                        let cur = st_sleep.snapshot.read().await.volume;
-                                        *rv = Some(cur);
-                                    }
-                                    rv.unwrap_or(85.0)
-                                };
-                                let faded = (base_vol * (rem as f64 / 15.0)).clamp(0.0, 100.0);
-                                st_sleep.mpv.send(MpvCmd::SetVolume(faded));
-                            }
                             let mut s = st_sleep.snapshot.write().await;
                             s.sleep_remaining_sec = Some(rem);
                         }
@@ -2343,28 +2722,7 @@ pub fn run() {
                             if st_ev.resolving_generation.load(Ordering::SeqCst) != 0 {
                                 continue;
                             }
-                            if st_ev.sleep_end_of_track.swap(false, Ordering::Relaxed) {
-                                st_ev.mpv.send(MpvCmd::SetPause(true));
-                                {
-                                    let mut s = st_ev.snapshot.write().await;
-                                    s.is_playing = false;
-                                    s.sleep_remaining_sec = None;
-                                }
-                                emit_snapshot(&st_ev).await;
-                                continue;
-                            }
-                            let next_idx = {
-                                let s = st_ev.snapshot.read().await;
-                                pick_next_index(&s)
-                            };
-                            if let Some(idx) = next_idx {
-                                let _ = play_track_at_index(&st_ev, idx).await;
-                            } else {
-                                let mut s = st_ev.snapshot.write().await;
-                                s.is_playing = false;
-                                drop(s);
-                                emit_snapshot(&st_ev).await;
-                            }
+                            let _ = advance_or_auto_wave(&st_ev, false).await;
                         }
                     }
                 }
@@ -2576,6 +2934,9 @@ pub fn run() {
             get_snapshot,
             play_queue,
             enqueue_track,
+            enqueue_next,
+            remove_from_queue,
+            clear_queue,
             get_recent,
             get_last_playlist,
             set_sleep_timer,
@@ -2600,7 +2961,6 @@ pub fn run() {
             vk_login_token,
             logout_vk,
             open_yt_login,
-            yt_login_cookie,
             logout_yt,
             check_for_update,
             install_update,
@@ -2609,7 +2969,14 @@ pub fn run() {
             set_autostart,
             get_warp_status,
             get_warp_logs,
-            reset_warp_config
+            reset_warp_config,
+            reconnect_warp,
+            save_track_to_yt_playlist,
+            remove_track_from_yt_playlist,
+            get_saved_yt_playlist,
+            save_track_to_vk,
+            get_vk_selections,
+            get_yt_selections
         ])
         .build(tauri::generate_context!())
         .expect("error while building ScoutDeck")

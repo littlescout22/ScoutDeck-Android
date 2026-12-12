@@ -197,48 +197,69 @@ async fn handle_connect_tunnel(mut client: TcpStream) -> anyhow::Result<()> {
 
 /// Probes public Piped & Invidious instances in parallel and caches the reachable ones.
 pub async fn refresh_fallback_instances() -> (Vec<String>, Vec<String>) {
-    let client = reqwest::Client::builder()
+    let direct_client = reqwest::Client::builder()
         .timeout(Duration::from_secs(4))
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) ScoutDeck/2.0")
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
 
-    let piped_futs = PIPED_CANDIDATES.iter().map(|&base| {
-        let c = client.clone();
-        async move {
-            let url = format!("{base}/healthcheck");
-            match c.get(&url).send().await {
-                Ok(r) if r.status().is_success() => Some(base.to_string()),
-                _ => {
-                    // Some Piped instances don't expose /healthcheck, try /trending
-                    let t_url = format!("{base}/trending?region=US");
-                    match c.get(&t_url).send().await {
-                        Ok(r) if r.status().is_success() => Some(base.to_string()),
-                        _ => None,
+    let probe_with_client = |client: reqwest::Client| async move {
+        let piped_futs = PIPED_CANDIDATES.iter().map(|&base| {
+            let c = client.clone();
+            async move {
+                let url = format!("{base}/healthcheck");
+                match c.get(&url).send().await {
+                    Ok(r) if r.status().is_success() => Some(base.to_string()),
+                    _ => {
+                        let t_url = format!("{base}/trending?region=US");
+                        match c.get(&t_url).send().await {
+                            Ok(r) if r.status().is_success() => Some(base.to_string()),
+                            _ => None,
+                        }
                     }
                 }
             }
-        }
-    });
+        });
 
-    let inv_futs = INVIDIOUS_CANDIDATES.iter().map(|&base| {
-        let c = client.clone();
-        async move {
-            let url = format!("{base}/api/v1/stats");
-            match c.get(&url).send().await {
-                Ok(r) if r.status().is_success() => Some(base.to_string()),
-                _ => None,
+        let inv_futs = INVIDIOUS_CANDIDATES.iter().map(|&base| {
+            let c = client.clone();
+            async move {
+                let url = format!("{base}/api/v1/stats");
+                match c.get(&url).send().await {
+                    Ok(r) if r.status().is_success() => Some(base.to_string()),
+                    _ => None,
+                }
+            }
+        });
+
+        let (piped_res, inv_res) = tokio::join!(
+            futures_util_join_all(piped_futs),
+            futures_util_join_all(inv_futs)
+        );
+        let live_piped: Vec<String> = piped_res.into_iter().flatten().collect();
+        let live_inv: Vec<String> = inv_res.into_iter().flatten().collect();
+        (live_piped, live_inv)
+    };
+
+    let (mut live_piped, mut live_inv) = probe_with_client(direct_client).await;
+
+    // If direct probe found nothing and built-in TLS fragmenter is active, retry probes through TLS fragmenter
+    if live_piped.is_empty() && live_inv.is_empty() {
+        if let Some(frag_url) = tls_fragmenter_url() {
+            if let Ok(proxy) = reqwest::Proxy::all(&frag_url) {
+                if let Ok(frag_client) = reqwest::Client::builder()
+                    .proxy(proxy)
+                    .timeout(Duration::from_secs(5))
+                    .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) ScoutDeck/2.0")
+                    .build()
+                {
+                    let (fp, fi) = probe_with_client(frag_client).await;
+                    live_piped = fp;
+                    live_inv = fi;
+                }
             }
         }
-    });
-
-    let (piped_res, inv_res) = tokio::join!(
-        futures_util_join_all(piped_futs),
-        futures_util_join_all(inv_futs)
-    );
-
-    let live_piped: Vec<String> = piped_res.into_iter().flatten().collect();
-    let live_inv: Vec<String> = inv_res.into_iter().flatten().collect();
+    }
 
     if !live_piped.is_empty() {
         *piped_store().write().await = live_piped.clone();

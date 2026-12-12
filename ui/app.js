@@ -152,11 +152,22 @@ function spawnRipple(el, event) {
   setTimeout(() => circle.remove(), 600);
 }
 
-function renderTrackList(tracks, listTitle = null) {
+function setSliderFill(slider) {
+  if (!slider) return;
+  const min = Number(slider.min) || 0;
+  const max = Number(slider.max) || 100;
+  const val = Number(slider.value) || 0;
+  const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+  slider.style.setProperty('--fill-pct', `${pct.toFixed(1)}%`);
+}
+
+function renderTrackList(tracks, listTitle = null, options = {}) {
   if (!tracks || tracks.length === 0) {
     return `<p class="section-sub" style="padding:14px 0;">Ничего не найдено</p>`;
   }
   const activeId = playerSnapshot?.current_track?.id;
+  const isQueueView = Boolean(options.isQueue);
+  const removeYtPlaylistId = options.removeYtPlaylistId || null;
   const rows = tracks
     .map((t, idx) => {
       const isActive = t.id === activeId;
@@ -170,6 +181,11 @@ function renderTrackList(tracks, listTitle = null) {
       const cover = t.cover_url
         ? `<img class="track-cover" src="${esc(t.cover_url)}" loading="lazy" alt="" />`
         : `<div class="track-cover" style="display:grid;place-items:center;color:#64748b">♪</div>`;
+      const queueActionBtn = isQueueView
+        ? `<button class="glass-icon-btn track-remove-btn" data-remove-idx="${idx}" title="Убрать из очереди" aria-label="Убрать из очереди">✕</button>`
+        : removeYtPlaylistId
+          ? `<button class="glass-icon-btn track-remove-yt-btn" data-removeyt-idx="${idx}" data-ytpl-id="${esc(removeYtPlaylistId)}" title="Удалить из плейлиста YouTube" aria-label="Удалить из плейлиста YouTube">✕</button>`
+          : `<button class="glass-icon-btn track-next-btn" data-next-idx="${idx}" title="Играть следующим" aria-label="Играть следующим">↳</button>`;
       return `
         <div class="track-row ${isActive ? 'active' : ''}" data-idx="${idx}" data-track-id="${esc(t.id)}">
           <div class="track-idx">${idxHtml}</div>
@@ -179,10 +195,14 @@ function renderTrackList(tracks, listTitle = null) {
             <div class="track-artist">${esc(t.artist)}</div>
           </div>
           ${badge}
-          <button class="glass-icon-btn track-cache-btn ${cachedTrackIds.has(t.id) ? 'cached' : ''}" data-cache-idx="${idx}" title="${cachedTrackIds.has(t.id) ? 'В оффлайн-кэше (нажмите, чтобы удалить)' : 'Сохранить оффлайн (Opus)'}">${cachedTrackIds.has(t.id) ? ICON_CACHE_OK : ICON_CACHE_DL}</button>
-          <button class="glass-icon-btn track-enqueue-btn" data-enq-idx="${idx}" title="Добавить в очередь">+</button>
-          <button class="glass-icon-btn track-like-btn ${t.liked ? 'liked' : ''} ${t.source !== 'vk' ? 'hidden' : ''}" data-like-idx="${idx}" title="Нравится">
-            <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+          <button class="glass-icon-btn track-save-yt-btn" data-saveyt-idx="${idx}" title="Сохранить в плейлист YouTube" aria-label="Сохранить в плейлист YouTube">
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M17 3H7c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2z"/></svg>
+          </button>
+          <button class="glass-icon-btn track-cache-btn ${cachedTrackIds.has(t.id) ? 'cached' : ''}" data-cache-idx="${idx}" title="${cachedTrackIds.has(t.id) ? 'В оффлайн-кэше (нажмите, чтобы удалить)' : 'Сохранить оффлайн (Opus)'}" aria-label="Оффлайн-кэш">${cachedTrackIds.has(t.id) ? ICON_CACHE_OK : ICON_CACHE_DL}</button>
+          ${queueActionBtn}
+          <button class="glass-icon-btn track-enqueue-btn" data-enq-idx="${idx}" title="Добавить в конец очереди" aria-label="Добавить в конец очереди">+</button>
+          <button class="glass-icon-btn track-like-btn ${t.liked ? 'liked' : ''} ${t.source !== 'vk' ? 'hidden' : ''}" data-like-idx="${idx}" title="Нравится" aria-label="Нравится">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
           </button>
           <div class="track-dur">${fmtTime(t.duration)}</div>
         </div>`;
@@ -231,7 +251,15 @@ async function toggleTrackOfflineCache(track, btn = null) {
 function bindTrackClicks(container, tracks, playlistObj = null) {
   container.querySelectorAll('.track-row').forEach((row) => {
     row.addEventListener('click', async (e) => {
-      if (e.target.closest('.track-like-btn') || e.target.closest('.track-enqueue-btn') || e.target.closest('.track-cache-btn')) return;
+      if (
+        e.target.closest('.track-like-btn') ||
+        e.target.closest('.track-enqueue-btn') ||
+        e.target.closest('.track-next-btn') ||
+        e.target.closest('.track-remove-btn') ||
+        e.target.closest('.track-remove-yt-btn') ||
+        e.target.closest('.track-save-yt-btn') ||
+        e.target.closest('.track-cache-btn')
+      ) return;
       spawnRipple(row, e);
       const idx = Number(row.dataset.idx);
       try {
@@ -240,57 +268,6 @@ function bindTrackClicks(container, tracks, playlistObj = null) {
         showToast('Ошибка: ' + err);
       }
     });
-
-    // Mobile swipe gestures on track rows: right -> enqueue next, left -> cache offline / like
-    let sx = 0;
-    let sy = 0;
-    let swiping = false;
-    row.addEventListener('touchstart', (e) => {
-      if (e.touches.length !== 1) return;
-      sx = e.touches[0].clientX;
-      sy = e.touches[0].clientY;
-      swiping = true;
-    }, { passive: true });
-    row.addEventListener('touchmove', (e) => {
-      if (!swiping || e.touches.length !== 1) return;
-      const dx = e.touches[0].clientX - sx;
-      const dy = e.touches[0].clientY - sy;
-      if (Math.abs(dy) > 28 && Math.abs(dy) > Math.abs(dx)) {
-        swiping = false;
-        row.style.transform = '';
-        return;
-      }
-      if (Math.abs(dx) > 12) {
-        const clamped = Math.max(-85, Math.min(85, dx * 0.65));
-        row.style.transform = `translateX(${clamped}px)`;
-      }
-    }, { passive: true });
-    row.addEventListener('touchend', async (e) => {
-      if (!swiping) return;
-      swiping = false;
-      row.style.transform = '';
-      const dx = (e.changedTouches[0]?.clientX ?? sx) - sx;
-      const dy = (e.changedTouches[0]?.clientY ?? sy) - sy;
-      if (Math.abs(dx) < 68 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
-      const track = tracks[Number(row.dataset.idx)];
-      if (!track) return;
-      navigator.vibrate?.(15);
-      if (dx > 0) {
-        row.classList.add('swipe-right-flash');
-        setTimeout(() => row.classList.remove('swipe-right-flash'), 400);
-        try {
-          await invoke('enqueue_track', { track });
-          showToast('Добавлено следующим в очередь');
-        } catch (err) {
-          showToast('Ошибка очереди: ' + err);
-        }
-      } else {
-        row.classList.add('swipe-left-flash');
-        setTimeout(() => row.classList.remove('swipe-left-flash'), 400);
-        const cBtn = row.querySelector('.track-cache-btn');
-        await toggleTrackOfflineCache(track, cBtn);
-      }
-    }, { passive: true });
   });
 
   container.querySelectorAll('.track-cache-btn').forEach((btn) => {
@@ -319,6 +296,70 @@ function bindTrackClicks(container, tracks, playlistObj = null) {
       })
       .catch(() => {});
   }
+
+  container.querySelectorAll('.track-save-yt-btn').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const track = tracks[Number(btn.dataset.saveytIdx)];
+      btn.disabled = true;
+      try {
+        const res = await invoke('save_track_to_yt_playlist', { track });
+        btn.classList.add('active');
+        showToast(`Сохранено в «${res.playlist_title}»: ${res.matched_title}`);
+      } catch (err) {
+        showToast('Ошибка: ' + err);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  container.querySelectorAll('.track-next-btn').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const track = tracks[Number(btn.dataset.nextIdx)];
+      try {
+        await invoke('enqueue_next', { track });
+        showToast(`Будет играть следующим: ${track.title}`);
+      } catch (err) {
+        showToast('Ошибка: ' + err);
+      }
+    });
+  });
+
+  container.querySelectorAll('.track-remove-yt-btn').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const idx = Number(btn.dataset.removeytIdx);
+      const playlistId = btn.dataset.ytplId;
+      const track = tracks[idx];
+      if (!track || !playlistId) return;
+      btn.disabled = true;
+      try {
+        await invoke('remove_track_from_yt_playlist', { playlistId, track });
+        btn.closest('.track-row')?.remove();
+        showToast(`Удалено из плейлиста: ${track.title}`);
+      } catch (err) {
+        btn.disabled = false;
+        showToast('Ошибка: ' + err);
+      }
+    });
+  });
+
+  container.querySelectorAll('.track-remove-btn').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const index = Number(btn.dataset.removeIdx);
+      try {
+        await invoke('remove_from_queue', { index });
+        if (currentView === 'queue') {
+          setTimeout(() => { if (currentView === 'queue') renderQueue(); }, 30);
+        }
+      } catch (err) {
+        showToast('Ошибка: ' + err);
+      }
+    });
+  });
 
   container.querySelectorAll('.track-enqueue-btn').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
@@ -470,7 +511,15 @@ function renderPlaylistView(tracks, title, options = {}) {
 
   const renderSlice = () => {
     const slice = filtered.slice(0, visibleLimit);
-    listContainer.innerHTML = renderTrackList(slice, '');
+    const isEditableYtPl = Boolean(
+      playlist &&
+      playlist.source === 'yt' &&
+      !String(playlist.id || '').startsWith('RD') &&
+      !String(playlist.id || '').startsWith('VLRD')
+    );
+    listContainer.innerHTML = renderTrackList(slice, '', {
+      removeYtPlaylistId: isEditableYtPl ? playlist.id : null
+    });
     bindTrackClicks(listContainer, slice, playlist);
 
     if (statsEl) {
@@ -633,7 +682,7 @@ async function renderHome(force = false) {
             : recentList.slice(0, 3).map((t, i) => `
               <div class="recent-chip" data-rec-idx="${i}">
                 <img src="${esc(t.cover_url || '')}" alt="" />
-                <span>${esc(t.artist)} — ${esc(t.title)}</span>
+                <span>${esc(t.artist)} · ${esc(t.title)}</span>
               </div>
             `).join('')}
         </div>
@@ -751,7 +800,7 @@ async function renderHome(force = false) {
   });
 
   document.getElementById('home-vk-login')?.addEventListener('click', openVkModal);
-  document.getElementById('home-yt-login')?.addEventListener('click', openYtLogin);
+  document.getElementById('home-yt-login')?.addEventListener('click', () => invoke('open_yt_login'));
   document.getElementById('btn-all-playlists')?.addEventListener('click', () => switchView('playlists'));
   document.getElementById('btn-my-all')?.addEventListener('click', () => switchView('library'));
 
@@ -802,13 +851,7 @@ async function renderHome(force = false) {
     btn.addEventListener('click', async () => {
       const mins = Number(btn.dataset.sleep);
       await invoke('set_sleep_timer', { minutes: mins });
-      showToast(
-      mins === 0
-        ? 'Таймер сна выключен'
-        : mins < 0
-          ? 'Таймер сна: в конце трека'
-          : `Таймер сна: ${mins} мин`
-    );
+      showToast(mins === 0 ? 'Таймер сна выключен' : `Таймер сна: ${mins} мин`);
       renderHome();
     });
   });
@@ -907,148 +950,182 @@ async function renderHome(force = false) {
   }
 }
 
+function getSearchHistory() {
+  try {
+    const raw = localStorage.getItem('scoutdeck_search_history');
+    const parsed = JSON.parse(raw || '[]');
+    return Array.isArray(parsed) ? parsed.slice(0, 8) : [];
+  } catch {
+    return [];
+  }
+}
+
+function pushSearchHistory(query) {
+  const q = (query || '').trim();
+  if (!q) return;
+  const next = [q, ...getSearchHistory().filter((item) => item.toLowerCase() !== q.toLowerCase())].slice(0, 8);
+  try {
+    localStorage.setItem('scoutdeck_search_history', JSON.stringify(next));
+  } catch {}
+}
+
 async function renderSearch() {
   const renderId = ++activeRenderSeq;
   const q = searchInput.value.trim();
   if (!q) {
-    contentEl.innerHTML = `<div class="section-header"><h2>Поиск</h2></div><p class="section-sub">Введите название трека или артиста в строку поиска выше.</p>`;
+    const hist = getSearchHistory();
+    const histHtml = hist.length > 0
+      ? `
+        <div class="card" style="margin-top:12px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px;">
+            <span style="font-size:13px; font-weight:600;">Недавние запросы</span>
+            <button id="btn-clear-search-hist" type="button" class="secondary-btn" style="padding:4px 10px; font-size:11.5px;">Очистить</button>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            ${hist.map((item) => `<button type="button" class="pill-action-btn search-hist-chip" data-q="${esc(item)}">${esc(item)}</button>`).join('')}
+          </div>
+        </div>`
+      : '';
+    contentEl.innerHTML = `<div class="section-header"><h2>Поиск</h2></div><p class="section-sub">Введите название трека или артиста в строку поиска выше.</p>${histHtml}`;
+    contentEl.querySelectorAll('.search-hist-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        searchInput.value = chip.dataset.q || '';
+        renderSearch();
+      });
+    });
+    document.getElementById('btn-clear-search-hist')?.addEventListener('click', () => {
+      try { localStorage.removeItem('scoutdeck_search_history'); } catch {}
+      renderSearch();
+    });
     return;
   }
+  pushSearchHistory(q);
   contentEl.innerHTML = `<div class="section-header"><h2>Поиск «${esc(q)}»...</h2></div>`;
   lastSearchResults = await invoke('search_all', { query: q, source: searchFilter });
   if (renderId !== activeRenderSeq) return;
   renderPlaylistView(lastSearchResults, `Результаты: ${q}`, { showFilter: false });
 }
 
-let libSourceFilter = 'all';
-let libLocalQuery = '';
-
 async function renderLibrary(force = false) {
   const renderId = ++activeRenderSeq;
+  contentEl.innerHTML = `<div class="section-header"><h2>Загрузка...</h2></div>`;
   if (!homeCache || force) {
-    contentEl.innerHTML = `<div class="section-header"><h2>Моя музыка</h2></div><p class="section-sub">Загрузка треков...</p>`;
     homeCache = await invoke('get_home');
+    if (renderId !== activeRenderSeq) return;
   }
-  if (renderId !== activeRenderSeq) return;
   updateAuthChips(homeCache.vk_logged_in, homeCache.yt_logged_in);
 
-  let offlineTracks = [];
-  if (libSourceFilter === 'offline' || libSourceFilter === 'all') {
-    try {
-      offlineTracks = await invoke('get_offline_tracks');
-    } catch (_) {}
-  }
-
   let tracks = [];
-  if (libSourceFilter === 'offline') {
-    tracks = offlineTracks;
-  } else {
-    if (libSourceFilter === 'all' || libSourceFilter === 'vk') tracks = tracks.concat(homeCache.vk_my || []);
-    if (libSourceFilter === 'all' || libSourceFilter === 'yt') tracks = tracks.concat(homeCache.yt_liked || []);
-    if (libSourceFilter === 'all' && offlineTracks.length > 0) {
-      const seen = new Set(tracks.map((t) => t.id));
-      for (const ot of offlineTracks) {
-        if (!seen.has(ot.id)) tracks.push(ot);
-      }
-    }
-  }
-
-  if (libLocalQuery.trim()) {
-    const q = libLocalQuery.trim().toLowerCase();
-    tracks = tracks.filter(
-      (t) =>
-        (t.title || '').toLowerCase().includes(q) ||
-        (t.artist || '').toLowerCase().includes(q)
-    );
-  }
-
-  const filterBarHtml = `
-    <div class="lib-mobile-bar">
-      <div class="seg-control" id="lib-filter-seg" style="flex-wrap:wrap;">
-        <button type="button" class="seg-btn ${libSourceFilter === 'all' ? 'active' : ''}" data-lf="all">Все</button>
-        <button type="button" class="seg-btn ${libSourceFilter === 'offline' ? 'active' : ''}" data-lf="offline">Оффлайн</button>
-        <button type="button" class="seg-btn ${libSourceFilter === 'vk' ? 'active' : ''}" data-lf="vk">ВКонтакте</button>
-        <button type="button" class="seg-btn ${libSourceFilter === 'yt' ? 'active' : ''}" data-lf="yt">YouTube</button>
-      </div>
-      <input id="lib-local-search" class="text-input" type="text" placeholder="Фильтр по названию или артисту..." value="${esc(libLocalQuery)}" style="width:100%; box-sizing:border-box;" />
-    </div>`;
+  if (searchFilter === 'all' || searchFilter === 'vk') tracks = tracks.concat(homeCache.vk_my || []);
+  if (searchFilter === 'all' || searchFilter === 'yt') tracks = tracks.concat(homeCache.yt_liked || []);
 
   if (tracks.length === 0) {
     contentEl.innerHTML = `
-      <div class="section-header"><h2>Моя музыка</h2></div>
-      ${filterBarHtml}
       <div class="card">
-        <p class="section-sub" style="margin:4px 0 12px;">
-          ${homeCache.vk_error ? esc(homeCache.vk_error) : 'Треки не найдены. Войдите в VK Музыку / YouTube или выберите другой фильтр.'}
+        <h3>Моя музыка</h3>
+        <p class="section-sub" style="margin:8px 0 14px;">
+          ${homeCache.vk_error ? esc(homeCache.vk_error) : 'Войдите в VK Музыку или YouTube Music, чтобы увидеть свою коллекцию.'}
         </p>
-        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <div style="display:flex; gap:10px;">
           ${!homeCache.vk_logged_in ? '<button id="lib-vk-login" class="primary-btn">Войти в VK</button>' : ''}
           ${!homeCache.yt_logged_in ? '<button id="lib-yt-login" class="primary-btn" style="background:#ff3b5c;">Войти в YouTube</button>' : ''}
         </div>
       </div>`;
     document.getElementById('lib-vk-login')?.addEventListener('click', openVkModal);
-    document.getElementById('lib-yt-login')?.addEventListener('click', openYtLogin);
-  } else {
-    renderPlaylistView(tracks, 'Моя музыка', {
-      onRefresh: () => renderLibrary(true)
-    });
-    const header = contentEl.querySelector('.section-header');
-    if (header) {
-      header.insertAdjacentHTML('afterend', filterBarHtml);
-    } else {
-      contentEl.insertAdjacentHTML('afterbegin', filterBarHtml);
-    }
+    document.getElementById('lib-yt-login')?.addEventListener('click', () => invoke('open_yt_login'));
+    return;
   }
 
-  document.querySelectorAll('#lib-filter-seg .seg-btn').forEach((b) => {
-    b.addEventListener('click', () => {
-      libSourceFilter = b.dataset.lf;
-      renderLibrary(false);
-    });
-  });
-  const localInp = document.getElementById('lib-local-search');
-  localInp?.addEventListener('input', () => {
-    libLocalQuery = localInp.value;
-    renderLibrary(false);
-    const nextInp = document.getElementById('lib-local-search');
-    if (nextInp) {
-      nextInp.focus();
-      nextInp.setSelectionRange(nextInp.value.length, nextInp.value.length);
-    }
+  renderPlaylistView(tracks, 'Моя музыка', {
+    onRefresh: () => renderLibrary(true)
   });
 }
 
 async function renderPlaylists() {
   const renderId = ++activeRenderSeq;
-  contentEl.innerHTML = `<div class="section-header"><h2>Плейлисты</h2></div><p class="section-sub">Сканирую деки...</p>`;
+  contentEl.innerHTML = `<div class="section-header"><h2>Плейлисты</h2></div><p class="section-sub">Загружаю плейлисты и подборки...</p>`;
   try {
-    let playlists = await invoke('get_all_playlists');
+    const [rawPlaylists, savedYtPl, vkSelections, ytSelections] = await Promise.all([
+      invoke('get_all_playlists'),
+      invoke('get_saved_yt_playlist').catch(() => null),
+      invoke('get_vk_selections').catch(() => []),
+      invoke('get_yt_selections').catch(() => [])
+    ]);
     if (renderId !== activeRenderSeq) return;
+
+    let playlists = rawPlaylists || [];
     if (searchFilter !== 'all') playlists = playlists.filter((p) => p.source === searchFilter);
+
+    const savedBannerHtml = savedYtPl
+      ? `
+        <div id="saved-yt-hero" class="saved-yt-hero-card">
+          <div>
+            <div style="font-size:11.5px; font-weight:700; color:var(--yt); text-transform:uppercase; letter-spacing:0.05em;">Сохранённый плейлист YouTube</div>
+            <div style="font-size:17px; font-weight:700; margin-top:2px;">${esc(savedYtPl.title)}</div>
+            <div class="section-sub" style="margin-top:2px;">Онлайн-коллекция треков, сохранённых из VK и YouTube</div>
+          </div>
+          <button id="btn-open-saved-yt" type="button" class="primary-btn">Открыть плейлист</button>
+        </div>`
+      : `
+        <div class="card" style="margin-bottom:14px; padding:12px 14px;">
+          <div style="font-weight:600;">Сохранённый плейлист YouTube</div>
+          <p class="section-sub" style="margin-top:4px;">Войдите в YouTube Music и нажмите иконку закладки на любом треке (VK или YouTube), чтобы автоматически создать и наполнять плейлист «ScoutDeck Saved» на вашем аккаунте.</p>
+        </div>`;
 
     const importBarHtml = `
       <div class="card" style="margin-bottom:14px; padding:12px 14px;">
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-          <input id="yt-playlist-url" class="text-input" type="text" style="flex:1; min-width:220px;" placeholder="Вставь ссылку на плейлист или Джем YouTube (list=PL... / list=RD...)" />
+          <input id="yt-playlist-url" class="text-input" type="text" style="flex:1; min-width:220px;" aria-label="Ссылка на плейлист или джем YouTube" placeholder="Вставь ссылку на плейлист или Джем YouTube (list=PL... / list=RD...)" />
           <button id="btn-import-yt-pl" type="button" class="primary-btn">+ Добавить с YouTube</button>
         </div>
       </div>`;
 
-    const cards = playlists.length > 0
-      ? playlists
-          .map(
-            (p, i) => `
-            <div class="playlist-card" data-pl-idx="${i}" style="position:relative;">
-              ${p.access_key === 'custom' ? `<button class="glass-icon-btn pl-remove-btn" data-pl-id="${esc(p.id)}" title="Удалить плейлист" style="position:absolute;top:8px;right:8px;width:24px;height:24px;font-size:11px;background:rgba(0,0,0,0.65);z-index:2;">✕</button>` : ''}
-              <img class="playlist-cover" src="${esc(p.cover_url || '')}" alt="" />
+    const allRenderedPlaylists = [];
+    const renderPlGrid = (list) =>
+      list
+        .map((p) => {
+          const globalIdx = allRenderedPlaylists.length;
+          allRenderedPlaylists.push(p);
+          return `
+            <div class="playlist-card" data-pl-idx="${globalIdx}" style="position:relative;">
+              ${p.access_key === 'custom' ? `<button class="glass-icon-btn pl-remove-btn" data-pl-id="${esc(p.id)}" title="Удалить плейлист" aria-label="Удалить плейлист" style="position:absolute;top:8px;right:8px;width:24px;height:24px;font-size:11px;background:rgba(0,0,0,0.65);z-index:2;">✕</button>` : ''}
+              <img class="playlist-cover" src="${esc(p.cover_url || '')}" alt="" loading="lazy" />
               <div class="playlist-title">${esc(p.title)}</div>
               <div class="playlist-sub">${esc(p.subtitle)}</div>
-            </div>`
-          )
-          .join('')
-      : `<p class="section-sub">Плейлисты не найдены — закинь ссылку с YouTube выше.</p>`;
+            </div>`;
+        })
+        .join('');
 
-    contentEl.innerHTML = `<div class="section-header"><h2>Плейлисты</h2></div>${importBarHtml}<div class="playlist-grid">${cards}</div>`;
+    const myCards = playlists.length > 0
+      ? `<div class="playlist-grid">${renderPlGrid(playlists)}</div>`
+      : `<p class="section-sub">Мои плейлисты не найдены: вставьте ссылку с YouTube выше.</p>`;
+
+    const vkSelFiltered = (searchFilter === 'all' || searchFilter === 'vk') ? (vkSelections || []) : [];
+    const ytSelFiltered = (searchFilter === 'all' || searchFilter === 'yt') ? (ytSelections || []) : [];
+
+    const vkSelHtml = vkSelFiltered.length > 0
+      ? `<div class="section-header" style="margin-top:20px;"><h3>Подборки VK Музыки</h3></div><div class="playlist-grid">${renderPlGrid(vkSelFiltered.slice(0, 12))}</div>`
+      : '';
+    const ytSelHtml = ytSelFiltered.length > 0
+      ? `<div class="section-header" style="margin-top:20px;"><h3>Подборки YouTube Music</h3></div><div class="playlist-grid">${renderPlGrid(ytSelFiltered.slice(0, 12))}</div>`
+      : '';
+
+    contentEl.innerHTML = `<div class="section-header"><h2>Плейлисты</h2></div>${savedBannerHtml}${importBarHtml}${myCards}${vkSelHtml}${ytSelHtml}`;
+
+    const openPlaylistObj = async (pl) => {
+      const plRenderId = ++activeRenderSeq;
+      contentEl.innerHTML = `<div class="section-header"><h2>${esc(pl.title)}</h2></div><p class="section-sub">Загрузка треков...</p>`;
+      const tracks = await invoke('get_playlist_tracks_unified', { playlist: pl });
+      if (plRenderId !== activeRenderSeq) return;
+      renderPlaylistView(tracks, pl.title, {
+        playlist: pl,
+        onBack: () => renderPlaylists()
+      });
+    };
+
+    document.getElementById('saved-yt-hero')?.addEventListener('click', () => {
+      if (savedYtPl) openPlaylistObj(savedYtPl);
+    });
 
     const urlInput = document.getElementById('yt-playlist-url');
     const importBtn = document.getElementById('btn-import-yt-pl');
@@ -1082,16 +1159,9 @@ async function renderPlaylists() {
     });
 
     contentEl.querySelectorAll('.playlist-card').forEach((card) => {
-      card.addEventListener('click', async () => {
-        const pl = playlists[Number(card.dataset.plIdx)];
-        const plRenderId = ++activeRenderSeq;
-        contentEl.innerHTML = `<div class="section-header"><h2>${esc(pl.title)}</h2></div><p class="section-sub">Загрузка треков...</p>`;
-        const tracks = await invoke('get_playlist_tracks_unified', { playlist: pl });
-        if (plRenderId !== activeRenderSeq) return;
-        renderPlaylistView(tracks, pl.title, {
-          playlist: pl,
-          onBack: () => renderPlaylists()
-        });
+      card.addEventListener('click', () => {
+        const pl = allRenderedPlaylists[Number(card.dataset.plIdx)];
+        if (pl) openPlaylistObj(pl);
       });
     });
   } catch (err) {
@@ -1103,8 +1173,61 @@ async function renderPlaylists() {
 function renderQueue() {
   activeRenderSeq++;
   const q = playerSnapshot?.queue || [];
-  contentEl.innerHTML = renderTrackList(q, 'Очередь воспроизведения');
+  if (q.length === 0) {
+    contentEl.innerHTML = `
+      <div class="section-header"><h2>Очередь воспроизведения</h2></div>
+      <div class="card empty-state" style="text-align:left;">
+        <p style="font-weight:600; color:var(--text); margin-bottom:6px;">Очередь сейчас пуста</p>
+        <p class="section-sub" style="margin-bottom:14px;">Запустите любой трек на вкладке «Обзор» или найдите через поиск, чтобы наполнить очередь.</p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="q-go-home" type="button" class="primary-btn">Перейти в Обзор</button>
+          <button id="q-go-search" type="button" class="secondary-btn">Открыть Поиск</button>
+        </div>
+      </div>
+    `;
+    document.getElementById('q-go-home')?.addEventListener('click', () => switchView('home'));
+    document.getElementById('q-go-search')?.addEventListener('click', () => {
+      switchView('search');
+      searchInput?.focus();
+    });
+    return;
+  }
+  const totalSec = q.reduce((acc, t) => acc + (Number(t.duration) || 0), 0);
+  const totalMins = Math.floor(totalSec / 60);
+  const hasActive = Boolean(playerSnapshot?.current_track);
+  const summaryHtml = `
+    <div class="queue-summary-bar">
+      <div class="queue-summary-stats">
+        <span>Треков: <strong>${q.length}</strong></span>
+        ${totalSec > 0 ? `<span>·</span><span>Длительность: <strong>${totalMins} мин</strong></span>` : ''}
+      </div>
+      <div class="queue-summary-actions">
+        ${hasActive ? '<button id="q-scroll-active" type="button" class="secondary-btn" style="padding:5px 10px; font-size:12px;">К текущему</button>' : ''}
+        <button id="q-clear-queue" type="button" class="secondary-btn" style="padding:5px 10px; font-size:12px;">${hasActive ? 'Очистить кроме текущего' : 'Очистить очередь'}</button>
+      </div>
+    </div>
+  `;
+  contentEl.innerHTML = `<div class="section-header"><h2>Очередь воспроизведения</h2></div>${summaryHtml}${renderTrackList(q, null, { isQueue: true })}`;
   bindTrackClicks(contentEl, q);
+
+  document.getElementById('q-scroll-active')?.addEventListener('click', () => {
+    const activeRow = contentEl.querySelector('.track-row.active');
+    if (activeRow) {
+      activeRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else {
+      showToast('Текущий трек не найден в списке');
+    }
+  });
+
+  document.getElementById('q-clear-queue')?.addEventListener('click', async () => {
+    try {
+      await invoke('clear_queue', { keepCurrent: hasActive });
+      showToast(hasActive ? 'Очередь очищена (текущий трек оставлен)' : 'Очередь очищена');
+      renderQueue();
+    } catch (err) {
+      showToast('Ошибка: ' + err);
+    }
+  });
 }
 
 async function renderOffline() {
@@ -1266,7 +1389,7 @@ function ytProxySegmentHtml(idPrefix, currentMode) {
   const normalized = currentMode === 'warp' || currentMode === 'custom' ? currentMode : 'direct';
   const opts = [
     ['direct', 'Прямой'],
-    ['warp', 'Встроенный WARP (авто-резерв без WARP при блокировке)'],
+    ['warp', 'Встроенный WARP (авто-резерв)'],
     ['custom', 'Свой прокси / vless:// / порт VPN']
   ];
   return `
@@ -1365,7 +1488,7 @@ async function renderSettings() {
           <div style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
             <div>
               <strong>VK Музыка</strong>
-              <p class="section-sub">${vkConnected ? 'Коннект стабильный — токен в памяти' : 'Оффлайн — подключись к узлу VK'}</p>
+              <p class="section-sub">${vkConnected ? 'Коннект стабильный: токен в памяти' : 'Оффлайн: подключитесь к узлу VK'}</p>
             </div>
             <div style="display:flex; gap:8px;">
               <button id="set-vk-login" class="primary-btn">${vkConnected ? 'Переподключить' : 'Врубить VK'}</button>
@@ -1376,7 +1499,7 @@ async function renderSettings() {
           <div style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
             <div>
               <strong>YouTube Music</strong>
-              <p class="section-sub">${ytConnected ? 'Куки на месте — канал открыт' : 'Нет авторизации — работаем в гостевом режиме'}</p>
+              <p class="section-sub">${ytConnected ? 'Куки на месте: канал открыт' : 'Нет авторизации: гостевой режим'}</p>
             </div>
             <div style="display:flex; gap:8px;">
               <button id="set-yt-login" class="primary-btn" style="background:linear-gradient(135deg, #ff3b5c, #d92648);">${ytConnected ? 'Переподключить' : 'Врубить YT'}</button>
@@ -1388,20 +1511,26 @@ async function renderSettings() {
 
       <div class="card">
         <h3>Раздельный роутинг (VK напрямую / YouTube через WARP)</h3>
-        <p class="section-sub" style="margin-bottom:12px;">Трафик VK идёт строго напрямую. Для YouTube и <code>googlevideo.com</code> можно включить встроенный Cloudflare WARP (<code>usque</code>, при блокировке за 7с сам переключится на TLS-фрагментер + Piped/Invidious) или указать свой прокси / порт VPN (<code>127.0.0.1:10808</code>, <code>2080</code>) / <code>vless://</code>.</p>
+        <p class="section-sub" style="margin-bottom:12px;">Трафик VK идёт строго напрямую. Для YouTube и <code>googlevideo.com</code> можно включить встроенный Cloudflare WARP (при сбое сам переключится на резервный канал) или указать свой прокси / <code>vless://</code>.</p>
 
         <div class="proxy-row">
           <label>Режим подключения YouTube</label>
           ${ytProxySegmentHtml('cfg-yt', ytMode)}
-          <input id="cfg-yt-url" class="text-input" style="width:100%; box-sizing:border-box;" type="text" placeholder="socks5h://127.0.0.1:10808, 2080 или vless://..." value="${esc(appConfig.proxies.yt.url)}" ${ytMode !== 'custom' ? 'disabled' : ''} />
+          <input id="cfg-yt-url" class="text-input" style="width:100%; box-sizing:border-box;" type="text" aria-label="Адрес прокси для YouTube" placeholder="socks5h://127.0.0.1:10808, 2080 или vless://..." value="${esc(appConfig.proxies.yt.url)}" ${ytMode !== 'custom' ? 'disabled' : ''} />
           <div style="width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:4px; flex-wrap:wrap;">
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               <span style="font-size:12.5px; color:var(--text-dim);">Статус WARP:</span>
               <span id="warp-status-badge" class="section-sub" style="margin:0; font-weight:600;">Проверка...</span>
             </div>
-            <button id="btn-warp-reset" type="button" class="secondary-btn" style="padding:4px 10px; font-size:12px;">Сбросить ключи WARP</button>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <button id="btn-warp-reconnect" type="button" class="secondary-btn" style="padding:4px 10px; font-size:12px;">↻ Переподключить</button>
+              <button id="btn-warp-reset" type="button" class="secondary-btn" style="padding:4px 10px; font-size:12px;">Сбросить ключи</button>
+            </div>
           </div>
-          <pre id="warp-logs-box" style="width:100%; box-sizing:border-box; margin:4px 0 0; max-height:110px; overflow:auto; padding:8px; border-radius:8px; background:rgba(0,0,0,0.35); border:1px solid rgba(255,255,255,0.08); font-size:11px; line-height:1.4; color:var(--text-dim); white-space:pre-wrap; word-break:break-word;">Логи usque пусты</pre>
+          <details style="width:100%; margin-top:4px;">
+            <summary style="cursor:pointer; font-size:12px; color:var(--text-dim); user-select:none;">Технические логи (usque)</summary>
+            <pre id="warp-logs-box" style="width:100%; box-sizing:border-box; margin:6px 0 0; max-height:130px; overflow:auto; padding:8px; border-radius:8px; background:rgba(0,0,0,0.35); border:1px solid rgba(255,255,255,0.08); font-size:11px; line-height:1.4; color:var(--text-dim); white-space:pre-wrap; word-break:break-word;">Логи usque пусты</pre>
+          </details>
         </div>
 
         <div class="proxy-row" style="margin-bottom:12px;">
@@ -1420,7 +1549,7 @@ async function renderSettings() {
         <div style="display:flex; flex-direction:column; gap:10px;">
           <label style="display:flex; align-items:center; gap:10px; font-size:13.5px; cursor:pointer;">
             <input id="cfg-game-mode" type="checkbox" ${appConfig.game_mode ? 'checked' : ''} />
-            <span>Режим «FPS-буст» — отключаю все CSS-анимации, чтобы не трогать GPU в играх</span>
+            <span>Режим «FPS-буст»: отключает CSS-анимации, чтобы не нагружать GPU в играх</span>
           </label>
           <label style="display:flex; align-items:center; gap:10px; font-size:13.5px; cursor:pointer;">
             <input id="cfg-hotkeys" type="checkbox" ${appConfig.global_hotkeys ? 'checked' : ''} />
@@ -1428,7 +1557,11 @@ async function renderSettings() {
           </label>
           <label style="display:flex; align-items:center; gap:10px; font-size:13.5px; cursor:pointer;">
             <input id="cfg-norm" type="checkbox" ${appConfig.normalize_audio ? 'checked' : ''} />
-            <span>Нормализация громкости — чтобы случайный трек не снёс уши</span>
+            <span>Нормализация громкости, чтобы случайный трек не был слишком громким</span>
+          </label>
+          <label style="display:flex; align-items:center; gap:10px; font-size:13.5px; cursor:pointer;">
+            <input id="cfg-auto-wave" type="checkbox" ${appConfig.auto_wave !== false ? 'checked' : ''} />
+            <span>Бесконечная авто-волна (подбирать похожие треки при конце очереди)</span>
           </label>
           <label style="display:flex; align-items:center; gap:10px; font-size:13.5px; cursor:pointer;">
             <input id="cfg-spin" type="checkbox" ${appConfig.spin_vinyl !== false ? 'checked' : ''} />
@@ -1450,7 +1583,7 @@ async function renderSettings() {
 
       <div class="card">
         <h3>Локальный дамп (Opus-кэш)</h3>
-        <p class="section-sub" style="margin-bottom:10px;">Жму треки в Opus (~96 кбит/с, ~0.7 МБ/мин) — место не жрёт, в оффлайне поёт. Отдельные треки всегда можно скачать кнопкой ↓ в списке.</p>
+        <p class="section-sub" style="margin-bottom:10px;">Сжатие в Opus (~96 кбит/с, ~0.7 МБ/мин) экономит место и работает оффлайн. Отдельные треки всегда можно скачать кнопкой ↓ в списке.</p>
         <div style="display:flex; flex-direction:column; gap:10px;">
           <label style="display:flex; align-items:center; gap:10px; font-size:13.5px; cursor:pointer;">
             <input id="cfg-cache-tracks" type="checkbox" ${appConfig.cache_tracks !== false ? 'checked' : ''} />
@@ -1474,8 +1607,22 @@ async function renderSettings() {
           </div>
           <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
             <span id="audio-cache-stats" class="section-sub">Кэш: сканирую диск...</span>
-            <button id="btn-clear-audio-cache" type="button" class="secondary-btn">rm -rf аудиокэш</button>
+            <button id="btn-clear-audio-cache" type="button" class="secondary-btn">Очистить аудиокэш</button>
           </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Горячие клавиши</h3>
+        <p class="section-sub">Быстрое управление плеером с клавиатуры.</p>
+        <div class="shortcuts-grid">
+          <div class="shortcut-item"><span>Пауза / Старт</span><kbd class="shortcut-kbd">Space</kbd></div>
+          <div class="shortcut-item"><span>Перемотка ±5 сек</span><kbd class="shortcut-kbd">← / →</kbd></div>
+          <div class="shortcut-item"><span>Пред. / След. трек</span><kbd class="shortcut-kbd">Ctrl + ← / →</kbd></div>
+          <div class="shortcut-item"><span>Поиск</span><kbd class="shortcut-kbd">Ctrl + F</kbd></div>
+          <div class="shortcut-item"><span>Перемешать</span><kbd class="shortcut-kbd">S</kbd></div>
+          <div class="shortcut-item"><span>Выкл. / Вкл. звук</span><kbd class="shortcut-kbd">M</kbd></div>
+          <div class="shortcut-item"><span>Закрыть окно</span><kbd class="shortcut-kbd">Esc</kbd></div>
         </div>
       </div>
     </div>
@@ -1507,6 +1654,7 @@ async function renderSettings() {
       global_hotkeys: document.getElementById('cfg-hotkeys')?.checked ?? false,
       spin_vinyl: document.getElementById('cfg-spin')?.checked ?? true,
       normalize_audio: document.getElementById('cfg-norm')?.checked ?? false,
+      auto_wave: document.getElementById('cfg-auto-wave')?.checked ?? true,
       cache_tracks: document.getElementById('cfg-cache-tracks')?.checked ?? true,
       cache_max_mb: cacheMaxMb,
       offline_dir: document.getElementById('cfg-offline-dir')?.value.trim() || null,
@@ -1637,6 +1785,23 @@ async function renderSettings() {
     })
     .catch(() => {});
 
+  document.getElementById('btn-warp-reconnect')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    const prevText = btn.textContent;
+    btn.textContent = 'Подключение...';
+    try {
+      const st = await invoke('reconnect_warp');
+      applyWarpBadge(st);
+      showToast(st?.state === 'connected' ? 'WARP подключён' : (st?.message || 'Статус WARP обновлён'));
+    } catch (err) {
+      showToast('Ошибка переподключения WARP: ' + err);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prevText;
+    }
+  });
+
   document.getElementById('btn-warp-reset')?.addEventListener('click', async () => {
     try {
       const st = await invoke('reset_warp_config');
@@ -1677,7 +1842,7 @@ async function renderSettings() {
     homeCache = null;
     renderSettings();
   });
-  document.getElementById('set-yt-login')?.addEventListener('click', openYtLogin);
+  document.getElementById('set-yt-login')?.addEventListener('click', () => invoke('open_yt_login'));
   document.getElementById('set-yt-logout')?.addEventListener('click', async () => {
     await invoke('logout_yt');
     homeCache = null;
@@ -1692,6 +1857,7 @@ async function renderSettings() {
       deck_visual: selectedDeckVisual,
       spin_vinyl: document.getElementById('cfg-spin').checked,
       normalize_audio: document.getElementById('cfg-norm').checked,
+      auto_wave: document.getElementById('cfg-auto-wave')?.checked ?? true,
       cache_tracks: document.getElementById('cfg-cache-tracks')?.checked ?? true,
       cache_max_mb: cacheMaxMb,
       offline_dir: document.getElementById('cfg-offline-dir')?.value.trim() || null,
@@ -1763,9 +1929,10 @@ function renderEqualizer() {
 
 function switchView(view) {
   currentView = view;
-  document.body.classList.remove('now-playing-open');
-  document.querySelectorAll('.nav-tab, .mbn-tab').forEach((b) => {
-    b.classList.toggle('active', b.dataset.view === view);
+  document.querySelectorAll('.nav-tab').forEach((b) => {
+    const isActive = b.dataset.view === view;
+    b.classList.toggle('active', isActive);
+    b.setAttribute('aria-selected', String(isActive));
   });
 
   if (view === 'home') renderHome();
@@ -1806,8 +1973,11 @@ function applySnapshot(snap) {
 
   iconPlay.classList.toggle('hidden', snap.is_playing);
   iconPause.classList.toggle('hidden', !snap.is_playing);
+  btnPlay.setAttribute('aria-pressed', String(Boolean(snap.is_playing)));
   btnShuffle.classList.toggle('active', snap.shuffle);
+  btnShuffle.setAttribute('aria-pressed', String(Boolean(snap.shuffle)));
   btnRepeat.classList.toggle('active', snap.repeat !== 'off');
+  btnRepeat.setAttribute('aria-pressed', String(snap.repeat !== 'off'));
 
   const shouldSpin = snap.is_playing && !snap.is_buffering && (appConfig?.spin_vinyl !== false);
   vinylDisc.classList.toggle('spinning', shouldSpin);
@@ -1824,42 +1994,28 @@ function applySnapshot(snap) {
     seekSlider.value = snap.position || 0;
     timeCurrent.textContent = fmtTime(snap.position);
     timeTotal.textContent = fmtTime(dur);
+    setSliderFill(seekSlider);
   }
   volumeSlider.value = snap.volume;
+  setSliderFill(volumeSlider);
 
-  // Sync mobile floating mini-player
-  const mmp = document.getElementById('mobile-mini-player');
-  if (mmp) {
-    mmp.classList.toggle('hidden', !track);
-    document.getElementById('mmp-icon-play')?.classList.toggle('hidden', snap.is_playing);
-    document.getElementById('mmp-icon-pause')?.classList.toggle('hidden', !snap.is_playing);
-    const dur = snap.duration || track?.duration || 0;
-    const pct = dur > 0 ? Math.min(100, Math.max(0, ((snap.position || 0) / dur) * 100)) : 0;
-    const fill = document.getElementById('mmp-progress-fill');
-    if (fill) fill.style.width = pct.toFixed(1) + '%';
-    if (track) {
-      const mt = document.getElementById('mmp-title');
-      const ma = document.getElementById('mmp-artist');
-      const mc = document.getElementById('mmp-cover');
-      const mp = document.getElementById('mmp-placeholder');
-      if (mt) mt.textContent = track.title;
-      if (ma) ma.textContent = track.artist;
-      if (mc && mp) {
-        if (track.cover_url) {
-          if (mc.src !== track.cover_url) mc.src = track.cover_url;
-          mc.classList.remove('hidden');
-          mp.classList.add('hidden');
-        } else {
-          mc.classList.add('hidden');
-          mp.classList.remove('hidden');
-        }
-      }
+  const deckSleepPill = document.getElementById('deck-sleep-pill');
+  const sleepSec = Number(snap.sleep_remaining_sec || 0);
+  if (deckSleepPill) {
+    if (sleepSec > 0) {
+      deckSleepPill.textContent = `Сон ${fmtTime(sleepSec)}`;
+      deckSleepPill.classList.remove('hidden');
+    } else {
+      deckSleepPill.classList.add('hidden');
     }
+  }
+  const wSleepStatus = document.getElementById('w-sleep-status');
+  if (wSleepStatus) {
+    wSleepStatus.textContent = sleepSec > 0 ? `Через ${Math.ceil(sleepSec / 60)} мин` : 'Выкл';
   }
 
   if (track && track.id !== lastRenderedTrackId) {
     lastRenderedTrackId = track.id;
-    updateNowPlayingAmbientColors(track.cover_url);
     deckTitle.textContent = track.title;
     deckArtist.textContent = track.artist;
     deckSource.className = 'source-badge ' + track.source;
@@ -1869,6 +2025,8 @@ function applySnapshot(snap) {
     btnLike.classList.toggle('hidden', track.source !== 'vk');
     btnLyrics.classList.toggle('hidden', !track);
     btnDeckCache?.classList.toggle('hidden', !track);
+    document.getElementById('btn-deck-save-yt')?.classList.toggle('hidden', !track);
+    document.getElementById('btn-deck-save-vk')?.classList.toggle('hidden', !track);
     invoke('check_cached_tracks', { tracks: [track] })
       .then((ids) => {
         const isCached = ids.includes(track.id);
@@ -1909,6 +2067,7 @@ function applySnapshot(snap) {
       : (track.source === 'vk' ? 'VK Музыка' : 'YouTube Music');
     deckSource.classList.remove('hidden');
     btnLike.classList.toggle('liked', track.liked);
+    btnLike.setAttribute('aria-pressed', String(Boolean(track.liked)));
   }
   syncActiveTrackRow();
 }
@@ -1972,8 +2131,6 @@ const btnVkSubmit = document.getElementById('btn-vk-submit');
 const vkTokenInput = document.getElementById('vk-token-input');
 let vkCaptchaSid = null;
 
-const isAndroidApp = /Android/i.test(navigator.userAgent);
-
 function openVkModal() {
   vkLoginErr.textContent = '';
   vk2faInput.classList.add('hidden');
@@ -1981,52 +2138,8 @@ function openVkModal() {
   vk2faInput.value = '';
   vkCaptchaInput.value = '';
   vkCaptchaSid = null;
-  const details = document.getElementById('vk-other-details');
-  const brBtn = document.getElementById('btn-vk-browser');
-  const brHint = document.getElementById('vk-browser-hint');
-  if (isAndroidApp) {
-    if (details) details.open = true;
-    if (brBtn) brBtn.textContent = '🌐 Получить токен VK в браузере';
-    if (brHint) brHint.textContent = 'Откроет авторизацию VK в браузере. Скопируйте всю ссылку из адресной строки (blank.html#access_token=...) и вставьте ниже.';
-  }
   vkModal.classList.remove('hidden');
 }
-
-function openYtLogin() {
-  if (isAndroidApp) {
-    const err = document.getElementById('yt-login-err');
-    const inp = document.getElementById('yt-cookie-input');
-    if (err) err.textContent = '';
-    if (inp) inp.value = '';
-    document.getElementById('yt-modal')?.classList.remove('hidden');
-    return;
-  }
-  invoke('open_yt_login').catch((e) => showToast('Ошибка входа YT: ' + e));
-}
-
-document.getElementById('btn-close-yt')?.addEventListener('click', () => {
-  document.getElementById('yt-modal')?.classList.add('hidden');
-});
-document.getElementById('btn-yt-guest-ok')?.addEventListener('click', () => {
-  document.getElementById('yt-modal')?.classList.add('hidden');
-  showToast('YouTube Music работает в гостевом режиме');
-});
-document.getElementById('yt-modal')?.addEventListener('click', (e) => {
-  if (e.target?.id === 'yt-modal') e.target.classList.add('hidden');
-});
-document.getElementById('btn-yt-cookie-submit')?.addEventListener('click', async () => {
-  const errEl = document.getElementById('yt-login-err');
-  const inp = document.getElementById('yt-cookie-input');
-  if (errEl) errEl.textContent = '';
-  try {
-    await invoke('yt_login_cookie', { cookie: inp?.value || '' });
-    document.getElementById('yt-modal')?.classList.add('hidden');
-    homeCache = null;
-    showToast('YouTube Music подключён!');
-  } catch (err) {
-    if (errEl) errEl.textContent = String(err);
-  }
-});
 
 document.getElementById('btn-close-vk')?.addEventListener('click', () => vkModal.classList.add('hidden'));
 vkModal?.addEventListener('click', (e) => {
@@ -2058,7 +2171,7 @@ btnVkSubmit?.addEventListener('click', async () => {
     } else {
       const msg = res.message || 'Ошибка авторизации';
       if (/слишком много|too many|несколько часов|rate/i.test(msg)) {
-        vkLoginErr.textContent = 'VK временно ограничил вход по паролю — нажми «📱 Войти по QR-коду» выше, он работает сразу!';
+        vkLoginErr.textContent = 'VK временно ограничил вход по паролю: нажмите «Войти по QR-коду» выше, он работает сразу.';
       } else {
         vkLoginErr.textContent = msg;
       }
@@ -2072,13 +2185,8 @@ btnVkSubmit?.addEventListener('click', async () => {
 });
 
 document.getElementById('btn-vk-browser')?.addEventListener('click', () => {
-  if (isAndroidApp) {
-    const oauthUrl = 'https://oauth.vk.com/authorize?client_id=2685278&scope=audio,offline&redirect_uri=https://oauth.vk.com/blank.html&display=mobile&response_type=token&v=5.131';
-    invoke('open_external_url', { url: oauthUrl }).catch((e) => showToast('Ошибка: ' + e));
-    return;
-  }
   vkModal.classList.add('hidden');
-  invoke('open_vk_login').catch((e) => showToast('Ошибка входа VK: ' + e));
+  invoke('open_vk_login');
 });
 
 document.getElementById('btn-vk-token-submit')?.addEventListener('click', async () => {
@@ -2093,7 +2201,7 @@ document.getElementById('btn-vk-token-submit')?.addEventListener('click', async 
 
 btnYtChip.addEventListener('click', () => {
   if (homeCache?.yt_logged_in) switchView('settings');
-  else openYtLogin();
+  else invoke('open_yt_login');
 });
 
 btnPlay.addEventListener('click', () => invoke('toggle_play'));
@@ -2114,6 +2222,7 @@ btnLike.addEventListener('click', async () => {
 seekSlider.addEventListener('input', () => {
   isSeeking = true;
   timeCurrent.textContent = fmtTime(Number(seekSlider.value));
+  setSliderFill(seekSlider);
 });
 seekSlider.addEventListener('change', () => {
   isSeeking = false;
@@ -2121,8 +2230,95 @@ seekSlider.addEventListener('change', () => {
 });
 
 volumeSlider.addEventListener('input', () => {
+  setSliderFill(volumeSlider);
   invoke('set_volume', { volume: Number(volumeSlider.value) });
 });
+
+document.getElementById('deck-sleep-pill')?.addEventListener('click', async () => {
+  await invoke('set_sleep_timer', { minutes: 0 });
+  showToast('Таймер сна отменён');
+});
+
+document.getElementById('btn-deck-save-yt')?.addEventListener('click', async (e) => {
+  const track = playerSnapshot?.current_track;
+  if (!track) return;
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const res = await invoke('save_track_to_yt_playlist', { track });
+    btn.classList.add('active');
+    showToast(`Сохранено в «${res.playlist_title}»: ${res.matched_title}`);
+  } catch (err) {
+    showToast('Ошибка: ' + err);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('btn-deck-save-vk')?.addEventListener('click', async (e) => {
+  const track = playerSnapshot?.current_track;
+  if (!track) return;
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const addedTitle = await invoke('save_track_to_vk', { track });
+    btn.classList.add('active');
+    showToast(`Добавлено в Мою музыку VK: ${addedTitle}`);
+  } catch (err) {
+    showToast('Ошибка: ' + err);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+const mobileDeckToggleBtn = document.getElementById('btn-mobile-deck-toggle');
+const toggleMobileDeck = (forceState) => {
+  if (!vinylDeck) return;
+  const expanded = typeof forceState === 'boolean'
+    ? vinylDeck.classList.toggle('mobile-expanded', forceState)
+    : vinylDeck.classList.toggle('mobile-expanded');
+  if (mobileDeckToggleBtn) {
+    mobileDeckToggleBtn.textContent = expanded ? '▼' : '▲';
+    mobileDeckToggleBtn.setAttribute('aria-expanded', String(expanded));
+  }
+};
+mobileDeckToggleBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleMobileDeck();
+});
+vinylDeck?.addEventListener('click', (e) => {
+  if (window.innerWidth <= 768 && !vinylDeck.classList.contains('mobile-expanded')) {
+    if (!e.target.closest('button') && !e.target.closest('input')) {
+      toggleMobileDeck(true);
+    }
+  }
+});
+
+let deckTouchStartX = 0;
+let deckTouchStartY = 0;
+vinylDeck?.addEventListener('touchstart', (e) => {
+  if (window.innerWidth > 768 || e.touches.length !== 1) return;
+  deckTouchStartX = e.touches[0].clientX;
+  deckTouchStartY = e.touches[0].clientY;
+}, { passive: true });
+
+vinylDeck?.addEventListener('touchend', (e) => {
+  if (window.innerWidth > 768 || e.changedTouches.length !== 1) return;
+  const dx = e.changedTouches[0].clientX - deckTouchStartX;
+  const dy = e.changedTouches[0].clientY - deckTouchStartY;
+  const isExpanded = vinylDeck.classList.contains('mobile-expanded');
+
+  if (!isExpanded) {
+    if (dy < -42 && Math.abs(dy) > Math.abs(dx)) {
+      toggleMobileDeck(true);
+    } else if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      if (dx < 0) invoke('next_track');
+      else invoke('prev_track');
+    }
+  } else if (dy > 70 && Math.abs(dy) > Math.abs(dx) * 1.3 && vinylDeck.scrollTop <= 2) {
+    toggleMobileDeck(false);
+  }
+}, { passive: true });
 
 let prevVolume = 85;
 btnMute?.addEventListener('click', () => {
@@ -2368,7 +2564,8 @@ btnDeckOptions?.addEventListener('click', async (e) => {
   e.stopPropagation();
   if (!appConfig) appConfig = await invoke('get_config');
   syncDeckOptionsUI();
-  deckOptionsPopover?.classList.toggle('hidden');
+  const isOpen = deckOptionsPopover ? !deckOptionsPopover.classList.toggle('hidden') : false;
+  btnDeckOptions.setAttribute('aria-expanded', String(isOpen));
 });
 
 document.addEventListener('click', (e) => {
@@ -2379,6 +2576,7 @@ document.addEventListener('click', (e) => {
     e.target !== btnDeckOptions
   ) {
     deckOptionsPopover.classList.add('hidden');
+    btnDeckOptions?.setAttribute('aria-expanded', 'false');
   }
 });
 
@@ -2397,13 +2595,7 @@ document.querySelectorAll('[data-deck-sleep]').forEach((btn) => {
   btn.addEventListener('click', async () => {
     const mins = Number(btn.dataset.deckSleep);
     await invoke('set_sleep_timer', { minutes: mins });
-    showToast(
-      mins === 0
-        ? 'Таймер сна выключен'
-        : mins < 0
-          ? 'Таймер сна: в конце трека'
-          : `Таймер сна: ${mins} мин`
-    );
+    showToast(mins === 0 ? 'Таймер сна выключен' : `Таймер сна: ${mins} мин`);
     deckOptionsPopover?.classList.add('hidden');
     if (currentView === 'home') renderHome();
   });
@@ -2424,14 +2616,40 @@ document.addEventListener('contextmenu', (e) => {
 
 // Keyboard Shortcuts
 document.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape') {
+    let closed = false;
+    if (eqModal && !eqModal.classList.contains('hidden')) {
+      eqModal.classList.add('hidden');
+      closed = true;
+    }
+    if (vkModal && !vkModal.classList.contains('hidden')) {
+      vkModal.classList.add('hidden');
+      closed = true;
+    }
+    if (downloadsModal && !downloadsModal.classList.contains('hidden')) {
+      downloadsModal.classList.add('hidden');
+      closed = true;
+    }
+    if (deckOptionsPopover && !deckOptionsPopover.classList.contains('hidden')) {
+      deckOptionsPopover.classList.add('hidden');
+      btnDeckOptions?.setAttribute('aria-expanded', 'false');
+      closed = true;
+    }
+    if (closed) {
+      e.preventDefault();
+      return;
+    }
+  }
   const tag = (e.target.tagName || '').toLowerCase();
   if (e.ctrlKey && e.code === 'KeyF') {
     e.preventDefault();
     searchInput.focus();
     return;
   }
-  if (tag === 'input' || tag === 'textarea') return;
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+  const isInteractiveTarget = tag === 'button' || tag === 'a' || tag === 'summary' || e.target.isContentEditable;
   if (e.code === 'Space') {
+    if (isInteractiveTarget) return;
     e.preventDefault();
     invoke('toggle_play');
   } else if (e.ctrlKey && e.code === 'ArrowRight') {
@@ -2446,6 +2664,8 @@ document.addEventListener('keydown', (e) => {
     invoke('seek_to', { position: Math.max(0, (playerSnapshot?.position || 0) - 5) });
   } else if (e.code === 'KeyS' && !e.ctrlKey && !e.metaKey) {
     invoke('toggle_shuffle');
+  } else if (e.code === 'KeyM' && !e.ctrlKey && !e.metaKey) {
+    btnMute?.click();
   }
 });
 
@@ -2506,7 +2726,7 @@ function renderDownloadQueue(snap) {
           <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 10px; border-radius:10px; background:rgba(255,255,255,0.04);">
             <div style="min-width:0; flex:1;">
               <div style="font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(item.track.title)}</div>
-              <div style="font-size:11.5px; color:var(--text-dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(item.track.artist)} · ${item.track.source.toUpperCase()}${item.error ? ` — ${esc(item.error)}` : ''}</div>
+              <div style="font-size:11.5px; color:var(--text-dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(item.track.artist)} · ${item.track.source.toUpperCase()}${item.error ? `: ${esc(item.error)}` : ''}</div>
             </div>
             <span style="font-size:12px; font-weight:600; flex-shrink:0; ${badgeColor}">${esc(item.stage)}</span>
           </div>`;
@@ -2783,182 +3003,6 @@ document.getElementById('btn-ota-install')?.addEventListener('click', () => {
   const btn = document.getElementById('btn-ota-install');
   runAutoInstallUpdate(btn, 'Обновить');
 });
-
-// Mobile bottom nav, mini-player & Now Playing sheet
-document.querySelectorAll('#mobile-bottom-nav .mbn-tab').forEach((btn) => {
-  btn.addEventListener('click', () => switchView(btn.dataset.view));
-});
-document.getElementById('mobile-mini-player')?.addEventListener('click', (e) => {
-  if (e.target.closest('.mmp-actions')) return;
-  document.body.classList.add('now-playing-open');
-});
-document.getElementById('mmp-play')?.addEventListener('click', (e) => {
-  e.stopPropagation();
-  invoke('toggle_play').catch(() => {});
-});
-document.getElementById('mmp-next')?.addEventListener('click', (e) => {
-  e.stopPropagation();
-  invoke('next_track').catch(() => {});
-});
-document.getElementById('btn-close-now-playing')?.addEventListener('click', () => {
-  document.body.classList.remove('now-playing-open');
-});
-document.getElementById('btn-mobile-queue')?.addEventListener('click', () => {
-  document.body.classList.remove('now-playing-open');
-  switchView('queue');
-});
-
-// Adaptive cover gradient for Now Playing
-function updateNowPlayingAmbientColors(coverUrl) {
-  const deck = document.getElementById('vinyl-deck');
-  if (!deck) return;
-  if (!coverUrl) {
-    deck.style.removeProperty('--np-c1');
-    deck.style.removeProperty('--np-c2');
-    return;
-  }
-  const img = new Image();
-  img.crossOrigin = 'anonymous';
-  img.onload = () => {
-    try {
-      const c = document.createElement('canvas');
-      c.width = 24;
-      c.height = 24;
-      const ctx = c.getContext('2d');
-      ctx.drawImage(img, 0, 0, 24, 24);
-      const data = ctx.getImageData(0, 0, 24, 24).data;
-      let r1 = 0, g1 = 0, b1 = 0, n1 = 0;
-      let r2 = 0, g2 = 0, b2 = 0, n2 = 0;
-      for (let i = 0; i < data.length; i += 4) {
-        const r = data[i], g = data[i + 1], b = data[i + 2];
-        const lum = r * 0.299 + g * 0.587 + b * 0.114;
-        if (lum < 25 || lum > 235) continue;
-        if (i < data.length / 2) {
-          r1 += r; g1 += g; b1 += b; n1++;
-        } else {
-          r2 += r; g2 += g; b2 += b; n2++;
-        }
-      }
-      if (n1 > 0) {
-        deck.style.setProperty('--np-c1', `rgba(${Math.round(r1 / n1)}, ${Math.round(g1 / n1)}, ${Math.round(b1 / n1)}, 0.42)`);
-      }
-      if (n2 > 0) {
-        deck.style.setProperty('--np-c2', `rgba(${Math.round(r2 / n2)}, ${Math.round(g2 / n2)}, ${Math.round(b2 / n2)}, 0.30)`);
-      }
-    } catch (_) {
-      deck.style.removeProperty('--np-c1');
-      deck.style.removeProperty('--np-c2');
-    }
-  };
-  img.src = coverUrl;
-}
-
-// Now Playing swipe-down to close & horizontal cover swipe for Next/Prev
-(() => {
-  const deck = document.getElementById('vinyl-deck');
-  const stage = deck?.querySelector('.deck-stage');
-  if (!deck) return;
-  let sy = 0, sx = 0, active = false;
-  deck.addEventListener('touchstart', (e) => {
-    if (e.touches.length !== 1) return;
-    sy = e.touches[0].clientY;
-    sx = e.touches[0].clientX;
-    active = true;
-  }, { passive: true });
-  deck.addEventListener('touchend', (e) => {
-    if (!active) return;
-    active = false;
-    const dy = (e.changedTouches[0]?.clientY ?? sy) - sy;
-    const dx = (e.changedTouches[0]?.clientX ?? sx) - sx;
-    if (deck.scrollTop <= 4 && dy > 80 && Math.abs(dy) > Math.abs(dx) * 1.2) {
-      document.body.classList.remove('now-playing-open');
-    }
-  }, { passive: true });
-
-  if (stage) {
-    let csx = 0, csy = 0, cActive = false;
-    stage.addEventListener('touchstart', (e) => {
-      if (e.touches.length !== 1) return;
-      csx = e.touches[0].clientX;
-      csy = e.touches[0].clientY;
-      cActive = true;
-    }, { passive: true });
-    stage.addEventListener('touchend', (e) => {
-      if (!cActive) return;
-      cActive = false;
-      const dx = (e.changedTouches[0]?.clientX ?? csx) - csx;
-      const dy = (e.changedTouches[0]?.clientY ?? csy) - csy;
-      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-        navigator.vibrate?.(12);
-        if (dx < 0) invoke('next_track').catch(() => {});
-        else invoke('prev_track').catch(() => {});
-      }
-    }, { passive: true });
-  }
-})();
-
-// Pull-to-refresh on #content-scroll
-(() => {
-  if (!contentEl) return;
-  let py = 0, px = 0, pActive = false;
-  contentEl.addEventListener('touchstart', (e) => {
-    if (contentEl.scrollTop <= 2 && e.touches.length === 1) {
-      py = e.touches[0].clientY;
-      px = e.touches[0].clientX;
-      pActive = true;
-    } else {
-      pActive = false;
-    }
-  }, { passive: true });
-  contentEl.addEventListener('touchend', (e) => {
-    if (!pActive) return;
-    pActive = false;
-    const dy = (e.changedTouches[0]?.clientY ?? py) - py;
-    const dx = (e.changedTouches[0]?.clientX ?? px) - px;
-    if (contentEl.scrollTop <= 2 && dy > 85 && Math.abs(dy) > Math.abs(dx) * 1.5) {
-      navigator.vibrate?.(12);
-      showToast('Обновление...');
-      if (currentView === 'home') { homeCache = null; renderHome(); }
-      else if (currentView === 'library') renderLibrary(true);
-      else if (currentView === 'playlists') renderPlaylists();
-      else if (currentView === 'offline') renderOffline();
-    }
-  }, { passive: true });
-})();
-
-// Hide bottom nav when mobile keyboard is open
-document.addEventListener('focusin', (e) => {
-  if (!isAndroidApp) return;
-  const tag = (e.target?.tagName || '').toLowerCase();
-  if (tag === 'input' || tag === 'textarea') {
-    document.body.classList.add('keyboard-open');
-  }
-});
-document.addEventListener('focusout', () => {
-  if (!isAndroidApp) return;
-  setTimeout(() => {
-    const active = (document.activeElement?.tagName || '').toLowerCase();
-    if (active !== 'input' && active !== 'textarea') {
-      document.body.classList.remove('keyboard-open');
-    }
-  }, 120);
-});
-
-// Android system Back button handler
-window.__scoutdeckHandleBack = () => {
-  for (const id of ['vk-modal', 'yt-modal', 'eq-modal', 'downloads-modal', 'deck-options-popover']) {
-    const el = document.getElementById(id);
-    if (el && !el.classList.contains('hidden')) {
-      el.classList.add('hidden');
-      return true;
-    }
-  }
-  if (document.body.classList.contains('now-playing-open')) {
-    document.body.classList.remove('now-playing-open');
-    return true;
-  }
-  return false;
-};
 
 // Init
 (async () => {
