@@ -667,21 +667,13 @@ html[data-theme="liquid-glass"] .ambient-orbs {
   backdrop-filter: var(--blur);
   border: 1px solid var(--border);
   box-shadow: inset 0 1px 0 var(--specular), 0 18px 42px rgba(0, 0, 0, 0.38);
-  padding: 16px 18px;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: space-between;
   gap: 12px;
   overflow: hidden;
-}
-
-.deck-stage {
-  flex: 1;
-  width: 100%;
-  display: grid;
-  place-items: center;
-  min-height: 220px;
 }
 
 .turntable-wrap {
@@ -1005,10 +997,8 @@ html[data-game-mode="true"] * {
 
 .deck-bottom-tools > div:first-child {
   display: flex;
-  width: 100%;
-  gap: 6px;
+  gap: 4px;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   min-width: 0;
 }
@@ -1052,8 +1042,8 @@ html[data-game-mode="true"] * {
 
 .volume-slider {
   width: 100%;
-  flex: 1;
-  min-width: 56px;
+  max-width: 86px;
+  min-width: 48px;
 }
 
 /* Settings Cards */
@@ -2628,7 +2618,8 @@ html[data-theme] body.mini-mode .vinyl-deck {
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  max-width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
   min-width: 0;
   overflow: hidden;
   box-sizing: border-box;
@@ -2706,6 +2697,9 @@ html[data-theme] body.mini-mode .deck-bottom-tools {
   width: 100%;
   padding-top: 10px;
   border-top: 1px solid var(--border);
+}
+html[data-theme] body.mini-mode .deck-next-up {
+  display: none !important;
 }
 html[data-theme] body.mini-mode .vinyl-deck.visual-equalizer .turntable-wrap,
 html[data-theme] body.mini-mode .vinyl-deck.lyrics-mode .turntable-wrap {
