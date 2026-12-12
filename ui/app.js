@@ -2017,6 +2017,39 @@ function applySnapshot(snap) {
     wSleepStatus.textContent = sleepSec > 0 ? `Через ${Math.ceil(sleepSec / 60)} мин` : 'Выкл';
   }
 
+  const nextUpEl = document.getElementById('deck-next-up');
+  if (nextUpEl) {
+    const q = snap.queue || [];
+    const curIdx = snap.queue_index;
+    let nextTrack = null;
+    if (typeof curIdx === 'number' && curIdx + 1 < q.length) {
+      nextTrack = q[curIdx + 1];
+    } else if (snap.repeat === 'all' && q.length > 1) {
+      nextTrack = q[0];
+    }
+    if (nextTrack) {
+      document.getElementById('deck-next-title').textContent = nextTrack.title || 'Без названия';
+      document.getElementById('deck-next-artist').textContent = nextTrack.artist || '';
+      const nextCover = document.getElementById('deck-next-cover');
+      if (nextCover) {
+        if (nextTrack.cover_url) {
+          nextCover.src = nextTrack.cover_url;
+          nextCover.classList.remove('hidden');
+        } else {
+          nextCover.classList.add('hidden');
+        }
+      }
+      nextUpEl.classList.remove('hidden');
+    } else if (track && appConfig?.auto_wave !== false) {
+      document.getElementById('deck-next-title').textContent = 'Авто-волна';
+      document.getElementById('deck-next-artist').textContent = 'Подберёт похожий трек';
+      document.getElementById('deck-next-cover')?.classList.add('hidden');
+      nextUpEl.classList.remove('hidden');
+    } else {
+      nextUpEl.classList.add('hidden');
+    }
+  }
+
   if (track && track.id !== lastRenderedTrackId) {
     lastRenderedTrackId = track.id;
     deckTitle.textContent = track.title;
@@ -2240,6 +2273,10 @@ volumeSlider.addEventListener('input', () => {
 document.getElementById('deck-sleep-pill')?.addEventListener('click', async () => {
   await invoke('set_sleep_timer', { minutes: 0 });
   showToast('Таймер сна отменён');
+});
+
+document.getElementById('deck-next-up')?.addEventListener('click', () => {
+  invoke('next_track');
 });
 
 document.getElementById('btn-deck-save-yt')?.addEventListener('click', async (e) => {
