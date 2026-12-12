@@ -2184,9 +2184,82 @@ async fn set_autostart(enable: bool, state: State<'_, Arc<AppState>>) -> Result<
 }
 
 #[cfg(target_os = "android")]
+async fn run_android_auth_flow(
+    mode: &'static str,
+    app: AppHandle,
+    state: Arc<AppState>,
+) -> Result<(), String> {
+    let ah = app
+        .try_state::<AndroidPlayerHandle>()
+        .ok_or_else(|| "Android-плагин не инициализирован".to_string())?;
+    let handle = ah.0.clone();
+
+    handle
+        .run_mobile_plugin::<serde_json::Value>(
+            "startAuthWebView",
+            serde_json::json!({ "mode": mode }),
+        )
+        .map_err(|e| format!("Не удалось открыть окно авторизации: {e}"))?;
+
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..450 {
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            let poll_res = handle.run_mobile_plugin::<serde_json::Value>(
+                "pollAuthResult",
+                serde_json::json!({}),
+            );
+            let Ok(val) = poll_res else {
+                continue;
+            };
+            if val
+                .get("inProgress")
+                .and_then(|b| b.as_bool())
+                .unwrap_or(true)
+            {
+                continue;
+            }
+
+            if mode == "vk" {
+                if let Some(tok) = val
+                    .get("token")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    let mut cfg = state.config.write().await;
+                    cfg.vk_token = Some(tok.to_string());
+                    let _ = save_config(&cfg);
+                    drop(cfg);
+                    let _ = state.app_handle.emit("vk-auth-changed", true);
+                }
+            } else if mode == "yt" {
+                let cookie = val
+                    .get("cookie")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty());
+                let sapisid = val
+                    .get("sapisid")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty());
+                if let (Some(c), Some(s)) = (cookie, sapisid) {
+                    let mut cfg = state.config.write().await;
+                    cfg.yt_cookie = Some(c.to_string());
+                    cfg.yt_sapisid = Some(s.to_string());
+                    let _ = save_config(&cfg);
+                    drop(cfg);
+                    let _ = state.app_handle.emit("yt-auth-changed", true);
+                }
+            }
+            break;
+        }
+    });
+
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
 #[tauri::command]
-async fn open_vk_login(_app: AppHandle, _state: State<'_, Arc<AppState>>) -> Result<(), String> {
-    Err("На Android войдите по логину/паролю или вставьте токен VK прямо в окне авторизации".to_string())
+async fn open_vk_login(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    run_android_auth_flow("vk", app, state.inner().clone()).await
 }
 
 #[cfg(not(target_os = "android"))]
@@ -2371,8 +2444,8 @@ async fn logout_vk(state: State<'_, Arc<AppState>>) -> Result<(), String> {
 
 #[cfg(target_os = "android")]
 #[tauri::command]
-async fn open_yt_login(_app: AppHandle, _state: State<'_, Arc<AppState>>) -> Result<(), String> {
-    Err("На Android YouTube Music работает в гостевом режиме (без отдельного окна входа Google)".to_string())
+async fn open_yt_login(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    run_android_auth_flow("yt", app, state.inner().clone()).await
 }
 
 #[cfg(not(target_os = "android"))]

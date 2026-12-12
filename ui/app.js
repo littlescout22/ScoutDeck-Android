@@ -1,6 +1,7 @@
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
-if (/Android/i.test(navigator.userAgent)) {
+const isAndroidEnv = /Android/i.test(navigator.userAgent);
+if (isAndroidEnv) {
   document.documentElement.classList.add('is-android');
 }
 
@@ -2148,7 +2149,7 @@ function openVkModal() {
   if (isAndroidEnv) {
     document.getElementById('vk-other-methods')?.setAttribute('open', '');
     const btnBrowser = document.getElementById('btn-vk-browser');
-    if (btnBrowser) btnBrowser.textContent = 'Открыть вход VK в браузере (для токена)';
+    if (btnBrowser) btnBrowser.textContent = 'Войти через окно VK (внутри приложения)';
   }
   vkModal.classList.remove('hidden');
 }
@@ -2197,14 +2198,12 @@ btnVkSubmit?.addEventListener('click', async () => {
 });
 
 document.getElementById('btn-vk-browser')?.addEventListener('click', () => {
-  if (isAndroidEnv) {
-    const oauthUrl = 'https://oauth.vk.com/authorize?client_id=6121396&scope=audio,offline&redirect_uri=https://oauth.vk.com/blank.html&display=mobile&response_type=token';
-    invoke('open_external_url', { url: oauthUrl }).catch(() => window.open(oauthUrl, '_blank'));
-    showToast('Войдите в браузере, скопируйте ссылку из адресной строки и вставьте ниже');
-    return;
-  }
   vkModal.classList.add('hidden');
-  invoke('open_vk_login');
+  invoke('open_vk_login').catch((err) => {
+    vkModal.classList.remove('hidden');
+    if (vkLoginErr) vkLoginErr.textContent = String(err);
+    showToast('Ошибка входа VK: ' + err);
+  });
 });
 
 const ytModal = document.getElementById('yt-modal');
@@ -2225,8 +2224,11 @@ ytModal?.addEventListener('click', (e) => {
   if (e.target === ytModal) ytModal.classList.add('hidden');
 });
 document.getElementById('btn-yt-open-browser')?.addEventListener('click', () => {
-  invoke('open_external_url', { url: 'https://music.youtube.com/' }).catch(() => {
-    window.open('https://music.youtube.com/', '_blank');
+  ytModal?.classList.add('hidden');
+  invoke('open_yt_login').catch((err) => {
+    ytModal?.classList.remove('hidden');
+    if (ytLoginErr) ytLoginErr.textContent = String(err);
+    showToast('Ошибка входа YT: ' + err);
   });
 });
 document.getElementById('btn-yt-cookie-submit')?.addEventListener('click', async (e) => {

@@ -331,11 +331,18 @@
       </div>
 
       <div style="display:flex; flex-direction:column; gap:10px;">
-        <button id="btn-yt-open-browser" type="button" class="secondary-btn" style="width:100%; padding:10px;">Открыть music.youtube.com в браузере</button>
-        <p class="section-sub" style="margin:0;">Вставьте строку Cookie из браузера (или скопируйте из десктопного ScoutDeck) с <code>SAPISID</code> внутри:</p>
-        <textarea id="yt-cookie-input" class="text-input" rows="4" aria-label="Cookie YouTube Music" placeholder="SAPISID=...; __Secure-3PAPISID=...; ..." style="resize:vertical; font-family:monospace; font-size:12px;"></textarea>
-        <p id="yt-login-err" class="section-sub" style="color:#ff7b91; min-height:16px;"></p>
-        <button id="btn-yt-cookie-submit" type="button" class="primary-btn" style="width:100%; padding:11px; background:linear-gradient(135deg, #ff3b5c, #d92648); color:#fff;">Войти по Cookie</button>
+        <button id="btn-yt-open-browser" type="button" class="primary-btn" style="width:100%; padding:12px; font-size:14px; background:linear-gradient(135deg, #ff3b5c, #d92648); color:#fff;">Войти через Google (внутри приложения)</button>
+        <p class="section-sub" style="margin:0;">Откроется страница Google / YouTube Music. После входа окно закроется само.</p>
+
+        <details style="border-top:1px solid var(--border); padding-top:10px;">
+          <summary style="cursor:pointer; color:var(--text-dim); font-size:13px; user-select:none;">Или войти по Cookie вручную</summary>
+          <div style="display:flex; flex-direction:column; gap:8px; margin-top:10px;">
+            <p class="section-sub" style="margin:0;">Вставьте строку Cookie с <code>SAPISID</code> внутри:</p>
+            <textarea id="yt-cookie-input" class="text-input" rows="3" aria-label="Cookie YouTube Music" placeholder="SAPISID=...; __Secure-3PAPISID=...; ..." style="resize:vertical; font-family:monospace; font-size:12px;"></textarea>
+            <p id="yt-login-err" class="section-sub" style="color:#ff7b91; min-height:16px;"></p>
+            <button id="btn-yt-cookie-submit" type="button" class="secondary-btn" style="width:100%; padding:10px;">Войти по Cookie</button>
+          </div>
+        </details>
       </div>
     </div>
   </div>
