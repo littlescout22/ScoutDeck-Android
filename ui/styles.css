@@ -1043,8 +1043,8 @@ html[data-game-mode="true"] * {
 
 .volume-slider {
   width: 100%;
-  max-width: 86px;
-  min-width: 48px;
+  flex: 1;
+  min-width: 56px;
 }
 
 /* Settings Cards */
