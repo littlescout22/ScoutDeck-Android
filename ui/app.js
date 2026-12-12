@@ -1443,6 +1443,9 @@ async function renderSettings() {
             ${(localStorage.getItem('unimusic_mc_unlocked') === '1' || selectedTheme === 'minecraft')
               ? `<button type="button" class="seg-btn ${selectedTheme === 'minecraft' ? 'active' : ''}" data-theme="minecraft">⛏ Minecraft (Секрет)</button>`
               : ''}
+            ${(localStorage.getItem('unimusic_tf2_unlocked') === '1' || selectedTheme === 'tf2')
+              ? `<button type="button" class="seg-btn ${selectedTheme === 'tf2' ? 'active' : ''}" data-theme="tf2">🎩 Mann Co. (TF2 Секрет)</button>`
+              : ''}
           </div>
         </div>
         <div class="proxy-row">
@@ -2765,21 +2768,35 @@ listen('download-queue-state', (e) => renderDownloadQueue(e.payload));
 
 listen('download-queue-state', (e) => renderDownloadQueue(e.payload));
 
-// Secret Minecraft Easter-Egg: click brand 5x or type "minecraft" / "creeper"
-async function unlockMinecraftTheme() {
-  localStorage.setItem('unimusic_mc_unlocked', '1');
-  const nextTheme = appConfig?.theme === 'minecraft' ? 'obsidian' : 'minecraft';
+// Secret Easter-Eggs: click brand 5x or type "minecraft"/"creeper", or type "tf2"/"mannco"/"pootis"
+async function unlockSecretTheme(storageKey, themeId, activeToast) {
+  localStorage.setItem(storageKey, '1');
+  const nextTheme = appConfig?.theme === themeId ? 'obsidian' : themeId;
   if (appConfig) {
     appConfig = { ...appConfig, theme: nextTheme };
-    applyTheme(nextTheme, appConfig.accent_color, appConfig.game_mode);
+    applyTheme(nextTheme, appConfig.accent_color, appConfig.game_mode, appConfig.bg_effect);
     await invoke('save_app_config', { newCfg: appConfig }).catch(() => {});
   } else {
     applyTheme(nextTheme, null, false);
   }
-  showToast(nextTheme === 'minecraft'
-    ? '⛏ Achievement Get! Секретная тема Minecraft включена!'
-    : 'Тема возвращена на Obsidian');
+  showToast(nextTheme === themeId ? activeToast : 'Тема возвращена на Obsidian');
   if (currentView === 'settings') renderSettings();
+}
+
+function unlockMinecraftTheme() {
+  return unlockSecretTheme(
+    'unimusic_mc_unlocked',
+    'minecraft',
+    '⛏ Achievement Get! Секретная тема Minecraft включена!'
+  );
+}
+
+function unlockTf2Theme() {
+  return unlockSecretTheme(
+    'unimusic_tf2_unlocked',
+    'tf2',
+    '🎩 Mann Co. Crate! Секретная тема TF2 включена!'
+  );
 }
 
 let mcBrandClicks = 0;
@@ -2805,6 +2822,9 @@ document.addEventListener('keydown', (e) => {
     if (mcKeyBuf.endsWith('minecraft') || mcKeyBuf.endsWith('creeper')) {
       mcKeyBuf = '';
       unlockMinecraftTheme();
+    } else if (mcKeyBuf.endsWith('tf2') || mcKeyBuf.endsWith('mannco') || mcKeyBuf.endsWith('pootis')) {
+      mcKeyBuf = '';
+      unlockTf2Theme();
     }
   }
 });

@@ -667,13 +667,21 @@ html[data-theme="liquid-glass"] .ambient-orbs {
   backdrop-filter: var(--blur);
   border: 1px solid var(--border);
   box-shadow: inset 0 1px 0 var(--specular), 0 18px 42px rgba(0, 0, 0, 0.38);
-  padding: 18px 20px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 12px;
   overflow: hidden;
+}
+
+.deck-stage {
+  flex: 1;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  min-height: 220px;
 }
 
 .turntable-wrap {
@@ -997,8 +1005,10 @@ html[data-game-mode="true"] * {
 
 .deck-bottom-tools > div:first-child {
   display: flex;
-  gap: 4px;
+  width: 100%;
+  gap: 6px;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   min-width: 0;
 }
@@ -1048,7 +1058,8 @@ html[data-game-mode="true"] * {
 
 /* Settings Cards */
 .settings-panel {
-  max-width: 680px;
+  width: 100%;
+  max-width: 920px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -3086,6 +3097,56 @@ html.is-android body {
   border: 1px solid var(--border);
   color: var(--text);
   white-space: nowrap;
+}
+
+/* Theme 6: Mann Co. / TF2 Industrial (Secret Theme #2) */
+html[data-theme="tf2"] {
+  --bg-base: #1b1815;
+  --panel-bg: rgba(38, 33, 29, 0.96);
+  --card-bg: rgba(52, 45, 39, 0.72);
+  --card-hover: rgba(68, 59, 51, 0.88);
+  --border: rgba(184, 159, 128, 0.22);
+  --specular: color-mix(in srgb, var(--accent) 42%, transparent);
+  --text: #f5eedc;
+  --text-dim: #b8ab96;
+  --accent: #e09826;
+  --accent-glow: color-mix(in srgb, var(--accent) 30%, transparent);
+  --vk: #5b7a8c;
+  --yt: #b8383b;
+  --blur: none;
+  --ctrl-radius: 4px;
+  --pill-radius: 4px;
+  --seg-radius: 4px;
+  --panel-radius: 6px;
+}
+html[data-theme="tf2"] .ambient-cover {
+  opacity: 0 !important;
+}
+html[data-theme="tf2"] .vinyl-deck,
+html[data-theme="tf2"] .stage-main {
+  border-top: 3px solid var(--accent);
+  border-radius: 6px;
+}
+html[data-theme="tf2"] .section-header h2,
+html[data-theme="tf2"] .brand-name {
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-weight: 800;
+}
+html[data-theme="tf2"] .play-orb,
+html[data-theme="tf2"] .primary-btn {
+  background: var(--accent);
+  color: #1b1815;
+  font-weight: 800;
+}
+html[data-theme="tf2"] .nav-tab.active {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  border-bottom: 2px solid var(--accent);
+}
+html[data-theme="tf2"] .track-row.active {
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  border-left: 3px solid var(--accent);
 }
 
 /* Respect reduced motion preference (R-39) */
