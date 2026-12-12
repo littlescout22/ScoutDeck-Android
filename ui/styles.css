@@ -69,11 +69,11 @@ html[data-theme="cyber-deck"] {
   --card-bg: rgba(18, 26, 44, 0.65);
   --card-hover: rgba(26, 38, 62, 0.85);
   --border: rgba(130, 160, 200, 0.16);
-  --specular: rgba(5, 217, 232, 0.45);
+  --specular: color-mix(in srgb, var(--accent) 45%, transparent);
   --text: #e6f2ff;
   --text-dim: #88a0bd;
   --accent: #05d9e8;
-  --accent-glow: rgba(5, 217, 232, 0.28);
+  --accent-glow: color-mix(in srgb, var(--accent) 28%, transparent);
   --blur: none;
   --ctrl-radius: 2px;
   --pill-radius: 2px;
@@ -165,9 +165,14 @@ select:disabled,
   inset: 0;
   background-size: cover;
   background-position: center;
-  filter: brightness(0.28) saturate(130%);
+  filter: blur(48px) brightness(0.20) saturate(125%);
+  transform: scale(1.14);
   opacity: 0;
   transition: opacity 0.6s ease;
+}
+
+html[data-theme="cyber-deck"] .ambient-cover {
+  opacity: 0 !important;
 }
 
 .ambient-cover.visible {
@@ -981,6 +986,7 @@ html[data-game-mode="true"] * {
 .deck-bottom-tools {
   width: 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -991,9 +997,10 @@ html[data-game-mode="true"] * {
 
 .deck-bottom-tools > div:first-child {
   display: flex;
-  gap: 5px;
+  gap: 4px;
   align-items: center;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .deck-bottom-tools .tool-pill {
@@ -1028,15 +1035,15 @@ html[data-game-mode="true"] * {
   align-items: center;
   gap: 6px;
   color: var(--text-dim);
-  min-width: 0;
-  flex: 1;
+  min-width: 96px;
+  flex: 1 1 96px;
   justify-content: flex-end;
 }
 
 .volume-slider {
   width: 100%;
-  max-width: 88px;
-  min-width: 48px;
+  max-width: 96px;
+  min-width: 56px;
 }
 
 /* Settings Cards */
@@ -1849,12 +1856,12 @@ html[data-theme="cyber-deck"] .secondary-btn {
   border-radius: 2px;
 }
 html[data-theme="cyber-deck"] .nav-tab.active {
-  background: rgba(5, 217, 232, 0.14);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
   border-bottom: 2px solid var(--accent);
 }
 html[data-theme="cyber-deck"] .track-row.active {
-  background: rgba(5, 217, 232, 0.08);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
   border-left: 3px solid var(--accent);
 }
 html[data-theme="cyber-deck"] .vinyl-platter {
