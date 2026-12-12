@@ -1437,7 +1437,7 @@ async function renderSettings() {
           <label>Раскладка и тема</label>
           <div class="seg-control" id="theme-seg" style="flex-wrap:wrap;">
             <button type="button" class="seg-btn ${selectedTheme === 'obsidian' ? 'active' : ''}" data-theme="obsidian">Obsidian (Дека справа)</button>
-            <button type="button" class="seg-btn ${selectedTheme === 'cyber-deck' ? 'active' : ''}" data-theme="cyber-deck">Cyber Deck (Дека слева)</button>
+            <button type="button" class="seg-btn ${selectedTheme === 'cyber-deck' ? 'active' : ''}" data-theme="cyber-deck">Cyber Deck (Тактический HUD)</button>
             <button type="button" class="seg-btn ${selectedTheme === 'retro' ? 'active' : ''}" data-theme="retro">Retro CRT (Кассетник 80-х)</button>
             <button type="button" class="seg-btn ${selectedTheme === 'minimal-zen' ? 'active' : ''}" data-theme="minimal-zen">Minimal Zen (Дзен-консоль)</button>
             ${(localStorage.getItem('unimusic_mc_unlocked') === '1' || selectedTheme === 'minecraft')

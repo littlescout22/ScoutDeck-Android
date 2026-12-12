@@ -62,23 +62,23 @@ html[data-theme="retro"] .ambient-bg {
   opacity: 0.25;
 }
 
-/* Theme 3: Cyber Deck (Neon + Vinyl Left + Nav Bottom) */
+/* Theme 3: Cyber Deck (Tactical HUD + Chamfered Panels + Vinyl Left) */
 html[data-theme="cyber-deck"] {
-  --bg-base: #07080e;
-  --panel-bg: rgba(13, 16, 28, 0.94);
-  --card-bg: rgba(0, 240, 255, 0.045);
-  --card-hover: rgba(0, 240, 255, 0.11);
-  --border: rgba(0, 240, 255, 0.22);
-  --specular: rgba(255, 42, 133, 0.4);
-  --text: #eefaff;
-  --text-dim: #88a4bd;
-  --accent: #00f0ff;
-  --accent-glow: rgba(0, 240, 255, 0.4);
+  --bg-base: #060911;
+  --panel-bg: rgba(11, 16, 28, 0.96);
+  --card-bg: rgba(18, 26, 44, 0.65);
+  --card-hover: rgba(26, 38, 62, 0.85);
+  --border: rgba(130, 160, 200, 0.16);
+  --specular: rgba(5, 217, 232, 0.45);
+  --text: #e6f2ff;
+  --text-dim: #88a0bd;
+  --accent: #05d9e8;
+  --accent-glow: rgba(5, 217, 232, 0.28);
   --blur: none;
-  --ctrl-radius: 3px;
-  --pill-radius: 3px;
-  --seg-radius: 3px;
-  --panel-radius: 4px;
+  --ctrl-radius: 2px;
+  --pill-radius: 2px;
+  --seg-radius: 2px;
+  --panel-radius: 2px;
 }
 
 /* Theme 4: Minimal Zen (Warm + Full Width + Bottom Bar) */
@@ -1797,21 +1797,36 @@ html[data-theme="retro"] .deck-lyrics-stage {
    Layout Variations Per Theme
    ========================================================= */
 
-/* Cyber Deck: Sharp Neo-Brutalism / Cyberpunk (0-4px corners, neon borders, Vinyl LEFT) */
+/* Cyber Deck: Tactical HUD (2px corners, chamfered main panels, high-contrast Play, Vinyl LEFT) */
 html[data-theme="cyber-deck"] .workspace {
-  grid-template-columns: 340px 1fr;
+  grid-template-columns: 336px 1fr;
   gap: 10px;
 }
 html[data-theme="cyber-deck"] .vinyl-deck {
   order: 1;
-  border-radius: 4px;
-  border: 1px solid rgba(0, 240, 255, 0.38);
-  background: linear-gradient(180deg, rgba(0, 240, 255, 0.06), rgba(7, 8, 14, 0.96));
+  position: relative;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  border-top: 2px solid var(--accent);
+  background: linear-gradient(180deg, rgba(16, 24, 42, 0.96), rgba(8, 12, 22, 0.98));
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+}
+html[data-theme="cyber-deck"] .vinyl-deck::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 10px;
+  height: 10px;
+  border-top: 2px solid var(--accent);
+  border-left: 2px solid var(--accent);
+  pointer-events: none;
 }
 html[data-theme="cyber-deck"] .stage-main {
   order: 2;
-  border-radius: 4px;
-  border: 1px solid rgba(0, 240, 255, 0.25);
+  border-radius: 2px;
+  border: 1px solid var(--border);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
 }
 html[data-theme="cyber-deck"] .nav-capsule,
 html[data-theme="cyber-deck"] .nav-tab,
@@ -1831,22 +1846,51 @@ html[data-theme="cyber-deck"] .text-input,
 html[data-theme="cyber-deck"] .eq-panel,
 html[data-theme="cyber-deck"] .primary-btn,
 html[data-theme="cyber-deck"] .secondary-btn {
-  border-radius: 4px;
+  border-radius: 2px;
+}
+html[data-theme="cyber-deck"] .nav-tab.active {
+  background: rgba(5, 217, 232, 0.14);
+  color: var(--accent);
+  border-bottom: 2px solid var(--accent);
+}
+html[data-theme="cyber-deck"] .track-row.active {
+  background: rgba(5, 217, 232, 0.08);
+  border-left: 3px solid var(--accent);
 }
 html[data-theme="cyber-deck"] .vinyl-platter {
-  border: 2px solid var(--accent);
-  box-shadow: 0 0 24px var(--accent-glow);
+  border: 1px solid var(--specular);
+  box-shadow: 0 0 18px var(--accent-glow);
 }
 html[data-theme="cyber-deck"] .play-orb {
-  border-radius: 6px;
+  border-radius: 2px;
   background: var(--accent);
-  box-shadow: 0 0 18px var(--accent-glow);
+  color: #060911;
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+  box-shadow: 0 0 14px var(--accent-glow);
+}
+html[data-theme="cyber-deck"] .primary-btn {
+  background: var(--accent);
+  color: #060911;
+  font-weight: 700;
+  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%);
+}
+html[data-theme="cyber-deck"] .section-header h2,
+html[data-theme="cyber-deck"] .brand-name,
+html[data-theme="cyber-deck"] .time-label,
+html[data-theme="cyber-deck"] .deck-sleep-pill {
+  font-family: ui-monospace, 'JetBrains Mono', monospace;
 }
 html[data-theme="cyber-deck"] .section-header h2,
 html[data-theme="cyber-deck"] .brand-name {
   text-transform: uppercase;
-  letter-spacing: 0.06em;
-  font-family: ui-monospace, 'JetBrains Mono', monospace;
+  letter-spacing: 0.08em;
+}
+@media (max-width: 768px) {
+  html[data-theme="cyber-deck"] .vinyl-deck,
+  html[data-theme="cyber-deck"] .stage-main {
+    order: initial;
+    clip-path: none;
+  }
 }
 
 /* Minimal Zen: Editorial Flat Minimalism (no borders, hairline dividers, full-bleed bottom bar) */
