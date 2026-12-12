@@ -1262,7 +1262,7 @@ html[data-game-mode="true"] * {
   .brand-name {
     font-size: 14px;
   }
-  .nav-capsule {
+  body:not(.mini-mode) .nav-capsule {
     gap: 2px;
   }
   .nav-tab {
@@ -2821,7 +2821,7 @@ html.is-android body {
   .brand-name {
     font-size: 14px;
   }
-  .nav-capsule {
+  body:not(.mini-mode) .nav-capsule {
     position: fixed;
     left: 0;
     right: 0;
@@ -2857,26 +2857,26 @@ html.is-android body {
     padding: 5px 8px !important;
     font-size: 11.5px !important;
   }
-  .workspace,
-  .app-shell,
-  .main-grid {
+  body:not(.mini-mode) .workspace,
+  body:not(.mini-mode) .app-shell,
+  body:not(.mini-mode) .main-grid {
     display: flex !important;
     flex-direction: column !important;
     height: auto !important;
     min-height: 0 !important;
   }
-  html, body {
+  html, body:not(.mini-mode) {
     overflow-y: auto;
     height: auto;
     min-height: 100%;
   }
-  .stage-main,
-  .content-stage,
-  .main-stage {
+  body:not(.mini-mode) .stage-main,
+  body:not(.mini-mode) .content-stage,
+  body:not(.mini-mode) .main-stage {
     padding: 10px 12px calc(146px + env(safe-area-inset-bottom, 0px)) !important;
     min-height: 60vh;
   }
-  .mobile-deck-toggle {
+  body:not(.mini-mode) .mobile-deck-toggle {
     display: grid;
     place-items: center;
     width: 34px;
@@ -2889,7 +2889,7 @@ html.is-android body {
     flex-shrink: 0;
   }
   /* Compact floating mobile mini-player bar */
-  .vinyl-deck:not(.mobile-expanded) {
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) {
     position: fixed;
     left: 8px;
     right: 8px;
@@ -2908,53 +2908,53 @@ html.is-android body {
     gap: 10px !important;
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
   }
-  .vinyl-deck:not(.mobile-expanded) .deck-mode-switch,
-  .vinyl-deck:not(.mobile-expanded) .tonearm,
-  .vinyl-deck:not(.mobile-expanded) .deck-progress,
-  .vinyl-deck:not(.mobile-expanded) .deck-bottom-tools,
-  .vinyl-deck:not(.mobile-expanded) .deck-next-up,
-  .vinyl-deck:not(.mobile-expanded) #btn-shuffle,
-  .vinyl-deck:not(.mobile-expanded) #btn-prev,
-  .vinyl-deck:not(.mobile-expanded) #btn-repeat,
-  .vinyl-deck:not(.mobile-expanded) .deck-meta-badges {
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) .deck-mode-switch,
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) .tonearm,
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) .deck-progress,
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) .deck-bottom-tools,
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) .deck-next-up,
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) #btn-shuffle,
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) #btn-prev,
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) #btn-repeat,
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) .deck-meta-badges {
     display: none !important;
   }
-  .vinyl-deck:not(.mobile-expanded) .deck-stage {
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) .deck-stage {
     width: 44px !important;
     height: 44px !important;
     min-height: 44px !important;
     flex-shrink: 0;
   }
-  .vinyl-deck:not(.mobile-expanded) .turntable-wrap,
-  .vinyl-deck:not(.mobile-expanded) .vinyl-platter {
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) .turntable-wrap,
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) .vinyl-platter {
     width: 44px !important;
     height: 44px !important;
     margin: 0 !important;
   }
-  .vinyl-deck:not(.mobile-expanded) .deck-meta {
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) .deck-meta {
     flex: 1;
     min-width: 0;
     text-align: left !important;
     margin: 0 !important;
   }
-  .vinyl-deck:not(.mobile-expanded) .deck-meta h2 {
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) .deck-meta h2 {
     font-size: 13.5px !important;
     margin-top: 0 !important;
   }
-  .vinyl-deck:not(.mobile-expanded) .deck-meta p {
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) .deck-meta p {
     font-size: 11.5px !important;
   }
-  .vinyl-deck:not(.mobile-expanded) .deck-controls {
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) .deck-controls {
     width: auto !important;
     display: flex !important;
     gap: 4px !important;
     flex-shrink: 0;
   }
-  .vinyl-deck:not(.mobile-expanded) .play-orb {
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) .play-orb {
     width: 40px !important;
     height: 40px !important;
   }
-  .vinyl-deck:not(.mobile-expanded) .mobile-deck-toggle {
+  body:not(.mini-mode) .vinyl-deck:not(.mobile-expanded) .mobile-deck-toggle {
     order: 5;
   }
   /* Expanded Mobile Now Playing Sheet */
