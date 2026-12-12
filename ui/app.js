@@ -159,6 +159,10 @@ function setSliderFill(slider) {
   const val = Number(slider.value) || 0;
   const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
   slider.style.setProperty('--fill-pct', `${pct.toFixed(1)}%`);
+  if (slider === seekSlider) {
+    const miniFill = document.getElementById('mobile-mini-progress-fill');
+    if (miniFill) miniFill.style.width = `${pct.toFixed(1)}%`;
+  }
 }
 
 function renderTrackList(tracks, listTitle = null, options = {}) {
