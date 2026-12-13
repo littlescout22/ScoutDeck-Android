@@ -191,7 +191,7 @@ impl Default for AppConfig {
             volume: 85.0,
             theme: "obsidian".to_string(),
             accent_color: if cfg!(target_os = "android") {
-                "#ffcc26".to_string()
+                "#4e8cff".to_string()
             } else {
                 "#e5a95c".to_string()
             },
