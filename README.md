@@ -1,87 +1,66 @@
 <div align="center">
 
-<img src="ui/scoutdeck-logo.svg" alt="ScoutDeck" width="96" height="96" />
+<img src="src-tauri/icons/icon-android.png" alt="ScoutDeck Android" width="112" height="112" />
 
-# ScoutDeck
+# ScoutDeck Android
 
-**Нативный музыкальный плеер для VK Музыки и YouTube Music в киберпанк-эстетике**
+**Мобильный музыкальный клиент для VK Музыки и YouTube Music в стиле VK X AMOLED**
 
-[![Release](https://img.shields.io/github/v/release/littlescout22/ScoutDeck?style=for-the-badge&color=00f0ff&labelColor=0b0d13)](https://github.com/littlescout22/ScoutDeck/releases/latest)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-ff2a85?style=for-the-badge&labelColor=0b0d13)](https://github.com/littlescout22/ScoutDeck/releases/latest)
-[![Tech](https://img.shields.io/badge/Rust%20%2B%20Tauri%20v2-mpv-f7931e?style=for-the-badge&labelColor=0b0d13)](#)
-[![License](https://img.shields.io/github/license/littlescout22/ScoutDeck?style=for-the-badge&color=8b5cf6&labelColor=0b0d13)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/littlescout22/ScoutDeck-Android?style=for-the-badge&color=4e8cff&labelColor=0d0e12)](https://github.com/littlescout22/ScoutDeck-Android/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-Android%20(arm64)-22c55e?style=for-the-badge&labelColor=0d0e12)](https://github.com/littlescout22/ScoutDeck-Android/releases/latest)
+[![Tech](https://img.shields.io/badge/Rust%20%2B%20Tauri%20v2-ExoPlayer-ff4458?style=for-the-badge&labelColor=0d0e12)](#)
+
+*Самостоятельный Android-проект, отдельный от [десктопной версии ScoutDeck](https://github.com/littlescout22/ScoutDeck).*
 
 </div>
 
 ---
 
-## ⚡ Установка
+## Установка
 
-### 🪟 Windows (в 1 клик, всё включено)
-1. Перейди на страницу [**Releases**](https://github.com/littlescout22/ScoutDeck/releases/latest).
-2. Скачай и запусти установщик **`ScoutDeck_..._x64-setup.exe`**.
-3. Готово — `mpv`, `yt-dlp` и `ffmpeg` уже вшиты в установщик, дополнительно ничего ставить не нужно.
-
-### 🐧 Linux
-- **Готовый пакет:** скачай `.deb` или `.AppImage` со страницы [**Releases**](https://github.com/littlescout22/ScoutDeck/releases/latest).
-- **Системные зависимости** *(если ещё не установлены)*:
-  ```bash
-  # Arch / CachyOS
-  sudo pacman -S mpv ffmpeg yt-dlp webkit2gtk-4.1
-
-  # Ubuntu / Debian
-  sudo apt install mpv ffmpeg yt-dlp libwebkit2gtk-4.1-0
-  ```
+1. Перейдите на страницу [**Releases**](https://github.com/littlescout22/ScoutDeck-Android/releases/latest).
+2. Скачайте и установите **`ScoutDeck-arm64.apk`** на Android-смартфон (Android 8.0+, `aarch64`).
+3. Последующие обновления можно проверять прямо в **Настройки -> Обновления (OTA)** внутри приложения.
 
 ---
 
-## 📋 История изменений (v2.0.0 → v2.0.11)
+## Что нового в v2.2.0
 
-- **v2.0.11** — встроенный **Cloudflare WARP (`usque` / MASQUE)** для YouTube и `googlevideo.com` (каскад `--http2`, подмена SNI, ротация IPv4, HTTP→SOCKS5 мост для `mpv`, живые логи и кнопка сброса ключей), строгий раздельный роутинг (VK всегда напрямую), полностью переработанные OTA-обновления на Linux и Windows (GitHub API JSON, замена `.exe.old` / `0o755`, прогресс в % и лог `ota.log`), перенос кнопки «Записать конфиг» в карточку роутинга.
-- **v2.0.10** — режим мини-плеера (`⊡`), фоновые эффекты (орбы, неоновая сетка, аврора, чистый), автозапуск на Windows/Linux, 1:1 микс VK + YouTube, стабильный реконнект `mpv` на Windows, адаптивный эквалайзер в мини-режиме, фиксы сохранения настроек и тем `Minimal Zen` / `Retro CRT`.
-- **v2.0.9** — исправлено OTA-обновление на Windows (удалён UNC-префикс `\\?\` через `.bat`) и открытие релиза на Linux (`xdg-open`).
-- **v2.0.8** — принудительное завершение фонового `mpv` при выходе и удалении приложения.
-- **v2.0.7** — вход в VK по QR-коду (изолированная сессия), автоизвлечение токена из ссылки, тихое OTA-обновление в 1 клик.
-- **v2.0.5** — чистый минимальный размер окна (`1080×640`), перенос кнопок тем в Настройках.
-- **v2.0.1** — добавлена система OTA-обновлений через GitHub Releases.
-- **v2.0.0** — первый публичный релиз **ScoutDeck** (Windows-установщик с вшитыми `mpv`, `yt-dlp` и `ffmpeg`).
+- **Полный редизайн UI в стиле VK X AMOLED**: чистый `#0D0E12` фон, сквиркл-кнопка Play (`#4E8CFF`), безрамочный список треков, мини-плеер с прогресс-полосой и полноэкранный плеер с вкладками **Обложка / Винил / Текст**.
+- **Плавные 120fps жесты**: свайп вверх/вниз для открытия и закрытия плеера, свайп влево/вправо для переключения треков без мерцания обложек и без тяжёлого blur.
+- **Темы и акценты**: 4 темы (**AMOLED**, **Полночь**, **Изумруд**, **Графит**) и 6 акцентных цветов с мгновенным переключением.
+- **Стабильный YouTube Music на Android**: воспроизведение через нативный `ExoPlayer` и встроенный `WebView`-режим для обхода ограничений, а также режим **Авто-обход (DoH + TLS)** и поддержка системного VPN.
+- **Собственные OTA-обновления**: проверка релизов переключена на репозиторий `ScoutDeck-Android`.
+- **Оффлайн-кэш Opus**: выключен по умолчанию (включается в настройках или точечно для треков/плейлистов).
 
 ---
 
-## 🎛️ Возможности
+## Возможности
 
 | Функция | Описание |
 | :--- | :--- |
-| **Единая библиотека** | Поиск по **VK Музыке** и **YouTube Music** (включая каверы, ремиксы и видео), рекомендации, плейлисты VK и импорт плейлистов/джемов YouTube по ссылке |
-| **Умный синхронный текст** | Встраивается прямо на место винила с анимацией в стиле TikTok; поддержка субтитров YouTube, базы LRCLIB и текстов VK |
-| **Оффлайн-кэш в Opus** | Выборочное или автоматическое сохранение треков на диск (~96 кбит/с) с контролем квоты |
-| **Звук и эквалайзер** | 10-полосный эквалайзер `mpv`, нормализация громкости, встроенный прокси-менеджер (отдельно для VK и YouTube) |
-| **Темы и визуал** | 4 темы (`Obsidian`, `Cyber Deck`, `Retro CRT`, `Minimal Zen`), переключение **Винил / Спектр-эквалайзер**, режим «FPS-буст» |
-| **Интеграция с ОС** | Системный трей и медиа-клавиши (MPRIS на Linux) |
+| **Моя волна VK + YT** | Персональный микс, объединяющий вашу музыку и рекомендации VK с лайками, джемами и чартами YouTube Music |
+| **Единая библиотека и поиск** | Поиск по VK и YouTube Music, ваши треки, плейлисты VK, подборки, а также импорт плейлистов/джемов YouTube по ссылке |
+| **Сохранение между сервисами** | Добавление любого трека в Мою музыку VK или в отдельный онлайн-плейлист на вашем аккаунте YouTube |
+| **Умный синхронный текст** | Поддержка текстов с таймкодами (тап по строке для перемотки, настройка сдвига `+/-0.5s`, ручной поиск) |
+| **Оффлайн-кэш (Opus)** | Сжатие в Opus (~96 кбит/с) для отдельных треков и целых плейлистов, управление очередью загрузок и лимитом кэша |
+| **10-полосный эквалайзер** | Встроенный эквалайзер с пресетами и ручной настройкой частот от 32 Гц до 16 кГц, нормализация громкости и таймер сна |
 
 ---
 
-<details>
-<summary>🛠️ Сборка из исходников и публикация в AUR (для разработчиков)</summary>
+## Сборка из исходников
 
-### Сборка вручную
 ```bash
-git clone https://github.com/littlescout22/ScoutDeck.git
-cd ScoutDeck/src-tauri
-cargo build --release
+git clone https://github.com/littlescout22/ScoutDeck-Android.git
+cd ScoutDeck-Android
+./build-apk.sh --install
 ```
 
-### Сборка для Arch Linux (AUR)
-Используй готовый [`PKGBUILD`](PKGBUILD). После публикации тега обнови контрольные суммы:
-```bash
-updpkgsums && makepkg -si
-```
-
-</details>
+Для локальной сборки требуются JDK 17, Android SDK 34, NDK `27.2.12479018`, Rust (`aarch64-linux-android`) и `tauri-cli`.
 
 ---
 
-## 🤝 Авторы и разработка
+## Авторы
 
-- **[@littlescout22](https://github.com/littlescout22)** — идея проекта, концепция дизайна, тестирование и публикация.
-- **Antigravity (Google Deepmind)** — разработка значительной части кодовой базы (Rust-бэкенд на Tauri v2, интеграция `mpv` / `yt-dlp` / VK Музыки, оффлайн-кэш, синхронный текст и настройка CI/CD).
+- **[@littlescout22](https://github.com/littlescout22)** : идея проекта, дизайн, тестирование и публикация.
+- **Antigravity (Google Deepmind)** : мобильный интерфейс, Rust/Kotlin-интеграция (Tauri v2 + ExoPlayer), оффлайн-кэш и CI/CD.
