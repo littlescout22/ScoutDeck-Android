@@ -125,116 +125,6 @@ private object AuthState {
 @TauriPlugin
 class AudioPlugin(private val activity: Activity) : Plugin(activity) {
     private var controllerStarted = false
-    private var ytPlayerWebView: WebView? = null
-    private var ytPlayerGen: Int = 0
-    private var ytPlayerPausedDesired: Boolean = false
-    private var ytPollScheduled: Boolean = false
-
-    private val ytPollRunnable = object : Runnable {
-        override fun run() {
-            if (!AudioBridge.externalWebViewMode || ytPlayerWebView == null) {
-                ytPollScheduled = false
-                return
-            }
-            val wv = ytPlayerWebView ?: return
-            val vol = AudioBridge.currentVolume.coerceIn(0f, 1f)
-            val wantPause = ytPlayerPausedDesired
-            val js = "(function(){var v=document.querySelector('video,audio');if(!v)return '[]';v.muted=false;v.volume=$vol;if(!$wantPause&&v.paused&&!v.ended&&v.readyState>=2){v.play().catch(function(){});}return JSON.stringify([v.currentTime||0,isFinite(v.duration)?v.duration:0,!!v.paused,!!v.ended,v.readyState||0]);})();"
-            wv.evaluateJavascript(js) { raw ->
-                if (!AudioBridge.externalWebViewMode) return@evaluateJavascript
-                runCatching {
-                    val clean = raw?.trim()?.removeSurrounding("\"")?.replace("\\\"", "\"") ?: "[]"
-                    if (clean.startsWith("[")) {
-                        val arr = org.json.JSONArray(clean)
-                        if (arr.length() >= 5) {
-                            val pos = arr.optDouble(0, 0.0)
-                            val dur = arr.optDouble(1, 0.0)
-                            val paused = arr.optBoolean(2, true)
-                            val ended = arr.optBoolean(3, false)
-                            val rs = arr.optInt(4, 0)
-                            AudioBridge.positionSec = pos
-                            if (dur > 0) AudioBridge.durationSec = dur
-                            AudioBridge.isPaused = paused
-                            AudioBridge.isEnded = ended
-                            AudioBridge.isBuffering = !ended && !ytPlayerPausedDesired && rs < 3 && pos <= 0.1
-                        }
-                    }
-                }
-            }
-            AudioBridge.mainHandler.postDelayed(this, 350L)
-        }
-    }
-
-    private fun stopYtWebViewPlayer() {
-        ytPlayerGen += 1
-        AudioBridge.externalWebViewMode = false
-        ytPollScheduled = false
-        AudioBridge.mainHandler.removeCallbacks(ytPollRunnable)
-        AudioBridge.mainHandler.post {
-            ytPlayerWebView?.let { wv ->
-                runCatching {
-                    wv.stopLoading()
-                    wv.loadUrl("about:blank")
-                    (wv.parent as? ViewGroup)?.removeView(wv)
-                    wv.destroy()
-                }
-            }
-            ytPlayerWebView = null
-        }
-    }
-
-    private fun startYtWebViewPlayer(videoId: String) {
-        val gen = ++ytPlayerGen
-        ytPlayerPausedDesired = false
-        AudioBridge.externalWebViewMode = true
-        AudioBridge.lastError = null
-        AudioBridge.isEnded = false
-        AudioBridge.isBuffering = true
-        AudioBridge.isPaused = false
-        AudioBridge.positionSec = 0.0
-        AudioBridge.durationSec = 0.0
-
-        val ua = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-        AudioBridge.mainHandler.post {
-            if (ytPlayerGen != gen) return@post
-            val existing = ytPlayerWebView
-            val wv = if (existing != null) {
-                existing.stopLoading()
-                existing
-            } else {
-                WebView(activity).apply {
-                    alpha = 0f
-                    layoutParams = ViewGroup.LayoutParams(1, 1)
-                    val cm = CookieManager.getInstance()
-                    cm.setAcceptCookie(true)
-                    cm.setAcceptThirdPartyCookies(this, true)
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        databaseEnabled = true
-                        mediaPlaybackRequiresUserGesture = false
-                        userAgentString = ua
-                    }
-                    val root = activity.window?.decorView as? ViewGroup
-                    root?.addView(this)
-                }
-            }
-            ytPlayerWebView = wv
-            wv.webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) {
-                    super.onPageFinished(view, url)
-                    if (ytPlayerGen != gen) return
-                    val js = "(function(){try{var p=function(){var v=document.querySelector('video,audio');if(v){v.muted=false;v.volume=${AudioBridge.currentVolume.coerceIn(0f, 1f)};if(v.paused)v.play().catch(function(){});}var b=document.querySelector('#play-pause-button,.ytmusic-player-bar tp-yt-paper-icon-button,button.ytp-large-play-button');if(b&&(!v||v.paused))b.click();};p();setTimeout(p,400);setTimeout(p,1100);}catch(e){}})();"
-                    view?.evaluateJavascript(js, null)
-                }
-            }
-            wv.loadUrl("https://music.youtube.com/watch?v=$videoId")
-            if (!ytPollScheduled) {
-                ytPollScheduled = true
-                AudioBridge.mainHandler.postDelayed(ytPollRunnable, 350L)
-            }
-        }
-    }
 
     private fun ensureServiceRunning(onReady: (AudioService) -> Unit) {
         val existing = AudioBridge.service
@@ -274,11 +164,9 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
         if (args.url.startsWith("webview-yt://")) {
             val vid = args.url.removePrefix("webview-yt://").trim()
             ensureServiceRunning { svc ->
-                svc.stopPlayback()
-                startYtWebViewPlayer(vid)
+                svc.startYtWebViewPlayer(vid)
             }
         } else {
-            stopYtWebViewPlayer()
             ensureServiceRunning { svc ->
                 svc.loadTrack(args.url, args.proxy, args.userAgent)
             }
@@ -289,16 +177,13 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun setPause(invoke: Invoke) {
         val args = invoke.parseArgs(PauseArgs::class.java)
-        if (AudioBridge.externalWebViewMode) {
-            ytPlayerPausedDesired = args.paused
-            AudioBridge.isPaused = args.paused
+        AudioBridge.service?.let { svc ->
             AudioBridge.mainHandler.post {
-                val cmd = if (args.paused) "v.pause()" else "v.play().catch(function(){})"
-                ytPlayerWebView?.evaluateJavascript("(function(){var v=document.querySelector('video,audio');if(v){$cmd;}})();", null)
-            }
-        } else {
-            AudioBridge.service?.let { svc ->
-                AudioBridge.mainHandler.post { svc.setPaused(args.paused) }
+                if (AudioBridge.externalWebViewMode) {
+                    svc.setWebViewPaused(args.paused)
+                } else {
+                    svc.setPaused(args.paused)
+                }
             }
         }
         invoke.resolve()
@@ -307,14 +192,13 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun seek(invoke: Invoke) {
         val args = invoke.parseArgs(SeekArgs::class.java)
-        if (AudioBridge.externalWebViewMode) {
-            AudioBridge.positionSec = args.position
+        AudioBridge.service?.let { svc ->
             AudioBridge.mainHandler.post {
-                ytPlayerWebView?.evaluateJavascript("(function(){var v=document.querySelector('video,audio');if(v)v.currentTime=${args.position};})();", null)
-            }
-        } else {
-            AudioBridge.service?.let { svc ->
-                AudioBridge.mainHandler.post { svc.seekTo(args.position) }
+                if (AudioBridge.externalWebViewMode) {
+                    svc.seekWebView(args.position)
+                } else {
+                    svc.seekTo(args.position)
+                }
             }
         }
         invoke.resolve()
@@ -323,14 +207,15 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun setVolume(invoke: Invoke) {
         val args = invoke.parseArgs(VolumeArgs::class.java)
-        AudioBridge.currentVolume = (args.volume / 100.0).toFloat().coerceIn(0f, 1f)
-        if (AudioBridge.externalWebViewMode) {
+        val v = (args.volume / 100.0).toFloat().coerceIn(0f, 1f)
+        AudioBridge.currentVolume = v
+        AudioBridge.service?.let { svc ->
             AudioBridge.mainHandler.post {
-                ytPlayerWebView?.evaluateJavascript("(function(){var v=document.querySelector('video,audio');if(v)v.volume=${AudioBridge.currentVolume};})();", null)
-            }
-        } else {
-            AudioBridge.service?.let { svc ->
-                AudioBridge.mainHandler.post { svc.setVolumeLevel(args.volume) }
+                if (AudioBridge.externalWebViewMode) {
+                    svc.setWebViewVolume(v)
+                } else {
+                    svc.setVolumeLevel(args.volume)
+                }
             }
         }
         invoke.resolve()
@@ -359,9 +244,11 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun stop(invoke: Invoke) {
-        stopYtWebViewPlayer()
         AudioBridge.service?.let { svc ->
-            AudioBridge.mainHandler.post { svc.stopPlayback() }
+            AudioBridge.mainHandler.post {
+                svc.stopYtWebViewPlayer()
+                svc.stopPlayback()
+            }
         }
         invoke.resolve()
     }
