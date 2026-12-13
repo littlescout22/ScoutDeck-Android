@@ -475,6 +475,8 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 databaseEnabled = true
+                javaScriptCanOpenWindowsAutomatically = true
+                setSupportMultipleWindows(false)
                 useWideViewPort = true
                 loadWithOverviewMode = true
                 // Omit "; wv" so Google Sign-In does not reject with disallowed_useragent
@@ -586,8 +588,38 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
             webView.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val u = request?.url?.toString() ?: return false
+                    if (u.startsWith("intent://")) {
+                        try {
+                            val intent = Intent.parseUri(u, Intent.URI_INTENT_SCHEME).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            try {
+                                activity.startActivity(intent)
+                                return true
+                            } catch (_: Exception) {
+                                val fallback = intent.getStringExtra("browser_fallback_url")
+                                if (!fallback.isNullOrBlank()) {
+                                    view?.loadUrl(fallback)
+                                } else {
+                                    statusView.text = "Клиент VK не найден. Войдите по номеру телефона или паролю."
+                                    statusView.visibility = View.VISIBLE
+                                }
+                                return true
+                            }
+                        } catch (_: Exception) {
+                            return true
+                        }
+                    }
                     if (!u.startsWith("http://") && !u.startsWith("https://")) {
-                        // Prevent ERR_UNKNOWN_URL_SCHEME on vk:// or intent:// links
+                        try {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(u)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            activity.startActivity(intent)
+                        } catch (_: Exception) {
+                            statusView.text = "Не удалось открыть клиент VK. Войдите по номеру телефона или паролю."
+                            statusView.visibility = View.VISIBLE
+                        }
                         return true
                     }
                     currentPageUrl = u
