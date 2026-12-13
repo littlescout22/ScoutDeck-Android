@@ -100,7 +100,7 @@ const EQ_PRESETS = [
 ];
 
 const THEMES = [
-  { id: 'obsidian', name: 'VK X AMOLED' },
+  { id: 'obsidian', name: 'AMOLED' },
   { id: 'cyber-deck', name: 'Полночь' },
   { id: 'retro', name: 'Изумруд' },
   { id: 'minimal-zen', name: 'Графит' }
@@ -2394,7 +2394,7 @@ document.getElementById('btn-topbar-brand')?.addEventListener('click', async () 
       await invoke('save_app_config', { newCfg: appConfig }).catch(() => {});
     }
     applyTheme(nextTheme, appConfig?.accent_color);
-    showToast(nextTheme === 'minecraft' ? 'Секретная тема Minecraft включена' : 'Возвращена тема VK X AMOLED');
+    showToast(nextTheme === 'minecraft' ? 'Секретная тема Minecraft включена' : 'Возвращена тема AMOLED');
   }
 });
 
