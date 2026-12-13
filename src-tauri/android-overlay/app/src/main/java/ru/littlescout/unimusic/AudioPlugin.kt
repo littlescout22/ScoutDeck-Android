@@ -224,6 +224,8 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun setEq(invoke: Invoke) {
         val args = invoke.parseArgs(EqArgs::class.java)
+        AudioBridge.eqBands = args.bands
+        AudioBridge.eqNormalize = args.normalize
         AudioBridge.service?.let { svc ->
             AudioBridge.mainHandler.post { svc.applyEq(args.bands, args.normalize) }
         }

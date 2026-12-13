@@ -58,6 +58,8 @@ object AudioBridge {
     @Volatile var currentArtist: String = ""
     @Volatile var currentCoverUrl: String? = null
     @Volatile var currentVolume: Float = 0.85f
+    @Volatile var eqBands: List<Double> = emptyList()
+    @Volatile var eqNormalize: Boolean = false
 
     fun consumeAction(): String? {
         val act = pendingAction
@@ -85,6 +87,7 @@ class AudioService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var equalizer: Equalizer? = null
     private var loudness: LoudnessEnhancer? = null
+    private var currentAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var wakeLock: PowerManager.WakeLock? = null
     private val pollHandler = Handler(Looper.getMainLooper())
 
@@ -181,6 +184,10 @@ class AudioService : MediaSessionService() {
                     }
                     initAudioEffects(exo.audioSessionId)
                 }
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                initAudioEffects(audioSessionId)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -372,6 +379,13 @@ class AudioService : MediaSessionService() {
 
     private fun initAudioEffects(sessionId: Int) {
         if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId == 0) return
+        if (currentAudioSessionId != sessionId) {
+            runCatching { equalizer?.release() }
+            runCatching { loudness?.release() }
+            equalizer = null
+            loudness = null
+            currentAudioSessionId = sessionId
+        }
         if (equalizer == null) {
             runCatching {
                 equalizer = Equalizer(0, sessionId).apply { enabled = true }
@@ -381,6 +395,9 @@ class AudioService : MediaSessionService() {
             runCatching {
                 loudness = LoudnessEnhancer(sessionId).apply { enabled = false }
             }
+        }
+        if (AudioBridge.eqBands.isNotEmpty() || AudioBridge.eqNormalize) {
+            applyEq(AudioBridge.eqBands, AudioBridge.eqNormalize)
         }
     }
 
@@ -577,9 +594,23 @@ class AudioService : MediaSessionService() {
     }
 
     fun applyEq(bands: List<Double>, normalize: Boolean) {
+        AudioBridge.eqBands = bands
+        AudioBridge.eqNormalize = normalize
+        if (equalizer == null) {
+            player?.audioSessionId?.let { sid ->
+                if (sid != C.AUDIO_SESSION_ID_UNSET && sid != 0) {
+                    currentAudioSessionId = sid
+                    runCatching { equalizer = Equalizer(0, sid).apply { enabled = true } }
+                    if (loudness == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                        runCatching { loudness = LoudnessEnhancer(sid).apply { enabled = false } }
+                    }
+                }
+            }
+        }
         val eq = equalizer
         if (eq != null && bands.isNotEmpty()) {
             runCatching {
+                eq.enabled = true
                 val freqs10 = intArrayOf(32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
                 val numBands = eq.numberOfBands.toInt()
                 val range = eq.bandLevelRange

@@ -1883,6 +1883,7 @@ function renderEqualizer() {
     });
   });
 
+  let eqInputTimer = null;
   eqSlidersEl.querySelectorAll('.eq-range').forEach((slider) => {
     slider.addEventListener('input', () => {
       const idx = Number(slider.dataset.band);
@@ -1896,8 +1897,13 @@ function renderEqualizer() {
       const dbEl = document.getElementById(`eq-db-${idx}`);
       if (dbEl) dbEl.textContent = `${val > 0 ? '+' : ''}${val}`;
       eqPresetsEl.querySelectorAll('.eq-preset-btn').forEach((b) => b.classList.remove('active'));
+      clearTimeout(eqInputTimer);
+      eqInputTimer = setTimeout(() => {
+        invoke('set_equalizer', { preset: 'custom', bands: appConfig.eq_bands }).catch(() => {});
+      }, 60);
     });
     slider.addEventListener('change', async () => {
+      clearTimeout(eqInputTimer);
       if (!appConfig?.eq_bands) return;
       await invoke('set_equalizer', { preset: 'custom', bands: appConfig.eq_bands });
     });
