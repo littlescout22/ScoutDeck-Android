@@ -2194,7 +2194,9 @@ async fn run_android_auth_flow(
         .ok_or_else(|| "Android-плагин не инициализирован".to_string())?;
     let handle = ah.0.clone();
 
-    let proxy_port = if mode == "yt" {
+    let proxy_port = if mode == "yt"
+        && state.config.read().await.proxies.yt.mode == crate::models::ProxyMode::Warp
+    {
         crate::yt_fallback::ensure_tls_fragmenter()
             .await
             .unwrap_or(0)
@@ -2810,6 +2812,7 @@ pub fn run() {
             let st_ev = state.clone();
             tauri::async_runtime::spawn(async move {
                 let mut last_pos_emit = std::time::Instant::now();
+                let mut retried_gen: Option<u64> = None;
                 while let Some(ev) = ev_rx.recv().await {
                     match ev {
                         PlayerEvent::Position(pos) => {
@@ -2869,6 +2872,81 @@ pub fn run() {
                                 continue;
                             }
                             let _ = advance_or_auto_wave(&st_ev, false).await;
+                        }
+                        PlayerEvent::Error(err_msg) => {
+                            if crate::player::should_ignore_player_error(
+                                st_ev.resolving_generation.load(Ordering::SeqCst),
+                            ) {
+                                continue;
+                            }
+                            let gen_now = st_ev.play_generation.load(Ordering::SeqCst);
+                            let cur_track = st_ev.snapshot.read().await.current_track.clone();
+                            if let Some(track) = cur_track {
+                                if track.source == Source::Yt && retried_gen != Some(gen_now) {
+                                    retried_gen = Some(gen_now);
+                                    st_ev.stream_cache.write().await.remove(&track.id);
+                                    {
+                                        let mut s = st_ev.snapshot.write().await;
+                                        s.is_buffering = true;
+                                        s.is_playing = false;
+                                    }
+                                    emit_snapshot(&st_ev).await;
+                                    let st_retry = st_ev.clone();
+                                    let tid = track.id.clone();
+                                    let first_err = err_msg.clone();
+                                    tauri::async_runtime::spawn(async move {
+                                        let yt_proxy = st_retry.config.read().await.proxies.yt.clone();
+                                        match ytmusic::resolve_stream_url_fallback(&tid, &yt_proxy).await {
+                                            Ok((u, ua)) => {
+                                                if st_retry.play_generation.load(Ordering::SeqCst) != gen_now {
+                                                    return;
+                                                }
+                                                st_retry.stream_cache.write().await.insert(
+                                                    tid,
+                                                    (u.clone(), ua.clone(), std::time::Instant::now()),
+                                                );
+                                                st_retry.mpv.send(MpvCmd::Load {
+                                                    url: u,
+                                                    proxy: mpv_proxy_arg(&yt_proxy),
+                                                    user_agent: Some(ua),
+                                                });
+                                            }
+                                            Err(fb_err) => {
+                                                if st_retry.play_generation.load(Ordering::SeqCst) != gen_now {
+                                                    return;
+                                                }
+                                                {
+                                                    let mut s = st_retry.snapshot.write().await;
+                                                    s.is_buffering = false;
+                                                    s.is_playing = false;
+                                                }
+                                                emit_snapshot(&st_retry).await;
+                                                let _ = st_retry.app_handle.emit(
+                                                    "player-error",
+                                                    serde_json::json!({
+                                                        "trackId": tid,
+                                                        "message": format!("{first_err} | {fb_err}")
+                                                    }),
+                                                );
+                                            }
+                                        }
+                                    });
+                                    continue;
+                                }
+                                {
+                                    let mut s = st_ev.snapshot.write().await;
+                                    s.is_buffering = false;
+                                    s.is_playing = false;
+                                }
+                                emit_snapshot(&st_ev).await;
+                                let _ = st_ev.app_handle.emit(
+                                    "player-error",
+                                    serde_json::json!({
+                                        "trackId": track.id,
+                                        "message": err_msg
+                                    }),
+                                );
+                            }
                         }
                     }
                 }

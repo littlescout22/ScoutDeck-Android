@@ -49,6 +49,10 @@ jobs:
         working-directory: src-tauri
         run: |
           cargo tauri android init --ci
+          if [ -f icons/icon-android.png ]; then
+            cargo tauri icon icons/icon-android.png
+          fi
+          find gen/android/app/src/main/res -name "ic_launcher_background.xml" -exec sh -c 'echo "<resources><color name=\"ic_launcher_background\">#0B0D14</color></resources>" > "$1"' _ {} \;
           cp -r android-overlay/. gen/android/
           python3 -c '
           p = "gen/android/app/build.gradle.kts"

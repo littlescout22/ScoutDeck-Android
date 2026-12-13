@@ -114,7 +114,11 @@ impl Default for ProxiesConfig {
                 url: String::new(),
             },
             yt: ProxyConfig {
-                mode: ProxyMode::Direct,
+                mode: if cfg!(target_os = "android") {
+                    ProxyMode::Warp
+                } else {
+                    ProxyMode::Direct
+                },
                 url: String::new(),
             },
         }
@@ -187,7 +191,11 @@ impl Default for AppConfig {
             volume: 85.0,
             theme: "obsidian".to_string(),
             accent_color: "#e5a95c".to_string(),
-            deck_visual: "vinyl".to_string(),
+            deck_visual: if cfg!(target_os = "android") {
+                "cover".to_string()
+            } else {
+                "vinyl".to_string()
+            },
             spin_vinyl: true,
             game_mode: false,
             global_hotkeys: false,
@@ -203,6 +211,22 @@ impl Default for AppConfig {
             warp_profile: None,
             saved_yt_playlist_id: None,
             auto_wave: true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_yt_proxy_mode_matches_platform() {
+        let p = ProxiesConfig::default();
+        assert_eq!(p.vk.mode, ProxyMode::Direct);
+        if cfg!(target_os = "android") {
+            assert_eq!(p.yt.mode, ProxyMode::Warp);
+        } else {
+            assert_eq!(p.yt.mode, ProxyMode::Direct);
         }
     }
 }
