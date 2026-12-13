@@ -1990,10 +1990,23 @@ async fn check_for_update() -> Result<AndroidUpdateInfo, String> {
         .map_err(|e| e.to_string())?;
 
     let resp = client
-        .get("https://api.github.com/repos/littlescout22/ScoutDeck/releases/latest")
+        .get("https://api.github.com/repos/littlescout22/ScoutDeck-Android/releases/latest")
         .send()
         .await
         .map_err(|e| format!("Ошибка сети: {e}"))?;
+
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(AndroidUpdateInfo {
+            has_update: false,
+            current_version: current.clone(),
+            latest_version: current,
+            release_notes: String::new(),
+            download_url: None,
+            asset_name: None,
+            html_url: "https://github.com/littlescout22/ScoutDeck-Android/releases".to_string(),
+            can_auto_install: false,
+        });
+    }
 
     if !resp.status().is_success() {
         return Err(format!("GitHub API HTTP {}", resp.status()));
@@ -2034,7 +2047,7 @@ async fn check_for_update() -> Result<AndroidUpdateInfo, String> {
     let release_html = rel
         .get("html_url")
         .and_then(|u| u.as_str())
-        .unwrap_or("https://github.com/littlescout22/ScoutDeck/releases")
+        .unwrap_or("https://github.com/littlescout22/ScoutDeck-Android/releases")
         .to_string();
 
     Ok(AndroidUpdateInfo {

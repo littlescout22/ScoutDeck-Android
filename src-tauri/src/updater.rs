@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 
 const GITHUB_RELEASES_API: &str =
-    "https://api.github.com/repos/littlescout22/ScoutDeck/releases/latest";
+    "https://api.github.com/repos/littlescout22/ScoutDeck-Android/releases/latest";
 
 #[derive(Debug, Serialize)]
 pub struct UpdateInfo {
