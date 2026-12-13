@@ -33,11 +33,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.MediaStyleNotificationHelper
 import okhttp3.OkHttpClient
 import org.json.JSONArray
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URI
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
@@ -90,12 +92,16 @@ class AudioService : MediaSessionService() {
     private var currentAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var wakeLock: PowerManager.WakeLock? = null
     private val pollHandler = Handler(Looper.getMainLooper())
+    private val sessionListeners = CopyOnWriteArraySet<Player.Listener>()
 
     // Background-safe WebView owned by the Service (not attached to Activity decorView)
     private var ytPlayerWebView: WebView? = null
     private var ytPlayerGen: Int = 0
     private var ytPlayerPausedDesired: Boolean = false
     private var ytPollScheduled: Boolean = false
+    private var lastExternalState: Int = Player.STATE_IDLE
+    private var lastExternalPlaying: Boolean = false
+    private var lastExternalDurMs: Long = 0L
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -144,12 +150,60 @@ class AudioService : MediaSessionService() {
                             AudioBridge.isPaused = paused
                             AudioBridge.isEnded = ended
                             AudioBridge.isBuffering = !ended && !ytPlayerPausedDesired && rs < 3 && pos <= 0.1
+
+                            val curState = if (AudioBridge.isBuffering) Player.STATE_BUFFERING else Player.STATE_READY
+                            val curPlaying = !paused && !ytPlayerPausedDesired && !ended
+                            val curDurMs = (AudioBridge.durationSec * 1000.0).toLong().coerceAtLeast(0L)
+                            if (curState != lastExternalState || curPlaying != lastExternalPlaying || kotlin.math.abs(curDurMs - lastExternalDurMs) > 900L) {
+                                lastExternalState = curState
+                                lastExternalPlaying = curPlaying
+                                lastExternalDurMs = curDurMs
+                                notifyExternalSessionState()
+                            }
                         }
                     }
                 }
             }
             AudioBridge.mainHandler.postDelayed(this, 350L)
         }
+    }
+
+    private fun buildCurrentMediaMetadata(): MediaMetadata {
+        return MediaMetadata.Builder()
+            .setTitle(AudioBridge.currentTitle.ifBlank { "ScoutDeck" })
+            .setArtist(AudioBridge.currentArtist)
+            .apply {
+                AudioBridge.currentCoverUrl?.let { setArtworkUri(Uri.parse(it)) }
+            }
+            .build()
+    }
+
+    private fun buildExternalMediaItem(): MediaItem {
+        return MediaItem.Builder()
+            .setMediaId("yt_webview")
+            .setMediaMetadata(buildCurrentMediaMetadata())
+            .build()
+    }
+
+    private fun notifyExternalSessionState(itemChanged: Boolean = false) {
+        if (!AudioBridge.externalWebViewMode) return
+        val meta = buildCurrentMediaMetadata()
+        val item = buildExternalMediaItem()
+        val state = if (AudioBridge.isBuffering) Player.STATE_BUFFERING else Player.STATE_READY
+        val playWhenReady = !ytPlayerPausedDesired
+        val isPlaying = !AudioBridge.isPaused && playWhenReady && !AudioBridge.isEnded
+        for (l in sessionListeners) {
+            runCatching {
+                if (itemChanged) {
+                    l.onMediaItemTransition(item, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
+                }
+                l.onMediaMetadataChanged(meta)
+                l.onPlaybackStateChanged(state)
+                l.onPlayWhenReadyChanged(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                l.onIsPlayingChanged(isPlaying)
+            }
+        }
+        ensureForegroundNotification()
     }
 
     @OptIn(UnstableApi::class)
@@ -177,6 +231,7 @@ class AudioService : MediaSessionService() {
 
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (AudioBridge.externalWebViewMode) return
                 AudioBridge.isBuffering = playbackState == Player.STATE_BUFFERING
                 AudioBridge.isEnded = playbackState == Player.STATE_ENDED
                 if (playbackState == Player.STATE_READY) {
@@ -193,6 +248,7 @@ class AudioService : MediaSessionService() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (AudioBridge.externalWebViewMode) return
                 AudioBridge.isPaused = !isPlaying && !exo.playWhenReady
                 if (isPlaying) {
                     acquireWakeLock()
@@ -200,6 +256,7 @@ class AudioService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (AudioBridge.externalWebViewMode) return
                 exo.playWhenReady = false
                 val msg = error.message ?: "Stream playback error"
                 AudioBridge.lastError = "${error.errorCodeName}: $msg"
@@ -208,12 +265,114 @@ class AudioService : MediaSessionService() {
             }
         })
 
-        val forwardingPlayer = object : ForwardingPlayer(exo) {
+        val forwardingPlayer = @UnstableApi object : ForwardingPlayer(exo) {
+            override fun addListener(listener: Player.Listener) {
+                sessionListeners.add(listener)
+                super.addListener(listener)
+            }
+
+            override fun removeListener(listener: Player.Listener) {
+                sessionListeners.remove(listener)
+                super.removeListener(listener)
+            }
+
             override fun getAvailableCommands(): Player.Commands {
                 return super.getAvailableCommands().buildUpon()
+                    .add(Player.COMMAND_PLAY_PAUSE)
+                    .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_TO_NEXT)
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+                    .add(Player.COMMAND_GET_METADATA)
                     .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                if (AudioBridge.externalWebViewMode) {
+                    return when (command) {
+                        Player.COMMAND_PLAY_PAUSE,
+                        Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                        Player.COMMAND_SEEK_TO_NEXT,
+                        Player.COMMAND_SEEK_TO_PREVIOUS,
+                        Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                        Player.COMMAND_GET_METADATA -> true
+                        else -> super.isCommandAvailable(command)
+                    }
+                }
+                return super.isCommandAvailable(command)
+            }
+
+            override fun getPlaybackState(): Int {
+                return if (AudioBridge.externalWebViewMode) {
+                    if (AudioBridge.isBuffering) Player.STATE_BUFFERING else Player.STATE_READY
+                } else {
+                    super.getPlaybackState()
+                }
+            }
+
+            override fun getPlayWhenReady(): Boolean {
+                return if (AudioBridge.externalWebViewMode) !ytPlayerPausedDesired else super.getPlayWhenReady()
+            }
+
+            override fun isPlaying(): Boolean {
+                return if (AudioBridge.externalWebViewMode) {
+                    !AudioBridge.isPaused && !ytPlayerPausedDesired && !AudioBridge.isEnded
+                } else {
+                    super.isPlaying()
+                }
+            }
+
+            override fun getDuration(): Long {
+                return if (AudioBridge.externalWebViewMode) {
+                    val ms = (AudioBridge.durationSec * 1000.0).toLong()
+                    if (ms > 0L) ms else C.TIME_UNSET
+                } else {
+                    super.getDuration()
+                }
+            }
+
+            override fun getCurrentPosition(): Long {
+                return if (AudioBridge.externalWebViewMode) {
+                    (AudioBridge.positionSec * 1000.0).toLong().coerceAtLeast(0L)
+                } else {
+                    super.getCurrentPosition()
+                }
+            }
+
+            override fun getBufferedPosition(): Long {
+                return if (AudioBridge.externalWebViewMode) getCurrentPosition() else super.getBufferedPosition()
+            }
+
+            override fun getMediaMetadata(): MediaMetadata {
+                return if (AudioBridge.externalWebViewMode) buildCurrentMediaMetadata() else super.getMediaMetadata()
+            }
+
+            override fun getCurrentMediaItem(): MediaItem? {
+                return if (AudioBridge.externalWebViewMode) buildExternalMediaItem() else super.getCurrentMediaItem()
+            }
+
+            override fun getMediaItemCount(): Int {
+                return if (AudioBridge.externalWebViewMode) 1 else super.getMediaItemCount()
+            }
+
+            override fun play() {
+                if (AudioBridge.externalWebViewMode) setWebViewPaused(false)
+                else super.play()
+            }
+
+            override fun pause() {
+                if (AudioBridge.externalWebViewMode) setWebViewPaused(true)
+                else super.pause()
+            }
+
+            override fun setPlayWhenReady(playWhenReady: Boolean) {
+                if (AudioBridge.externalWebViewMode) setWebViewPaused(!playWhenReady)
+                else super.setPlayWhenReady(playWhenReady)
+            }
+
+            override fun seekTo(positionMs: Long) {
+                if (AudioBridge.externalWebViewMode) seekWebView((positionMs / 1000.0).coerceAtLeast(0.0))
+                else super.seekTo(positionMs)
             }
 
             override fun seekToNext() {
@@ -332,6 +491,7 @@ class AudioService : MediaSessionService() {
         )
     }
 
+    @OptIn(UnstableApi::class)
     private fun buildPlaybackNotification(): Notification {
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
         val contentIntent = if (launchIntent != null) {
@@ -357,6 +517,10 @@ class AudioService : MediaSessionService() {
             .addAction(android.R.drawable.ic_media_previous, "Назад", serviceActionPendingIntent(ACTION_PREV, 1))
             .addAction(playPauseIcon, playPauseLabel, serviceActionPendingIntent(ACTION_PLAY_PAUSE, 2))
             .addAction(android.R.drawable.ic_media_next, "Далее", serviceActionPendingIntent(ACTION_NEXT, 3))
+
+        mediaSession?.let { session ->
+            builder.setStyle(MediaStyleNotificationHelper.MediaStyle(session))
+        }
 
         if (contentIntent != null) {
             builder.setContentIntent(contentIntent)
@@ -414,8 +578,11 @@ class AudioService : MediaSessionService() {
         AudioBridge.isPaused = false
         AudioBridge.positionSec = 0.0
         AudioBridge.durationSec = 0.0
+        lastExternalState = Player.STATE_BUFFERING
+        lastExternalPlaying = false
+        lastExternalDurMs = 0L
         acquireWakeLock()
-        ensureForegroundNotification()
+        notifyExternalSessionState(itemChanged = true)
 
         val ua = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         AudioBridge.mainHandler.post {
@@ -485,7 +652,7 @@ class AudioService : MediaSessionService() {
         ytPlayerPausedDesired = paused
         AudioBridge.isPaused = paused
         if (!paused) acquireWakeLock()
-        ensureForegroundNotification()
+        notifyExternalSessionState()
         AudioBridge.mainHandler.post {
             val cmd = if (paused) "v.pause()" else "v.play().catch(function(){})"
             ytPlayerWebView?.evaluateJavascript("(function(){var v=document.querySelector('video,audio');if(v){$cmd;}})();", null)
@@ -550,14 +717,7 @@ class AudioService : MediaSessionService() {
         val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
 
-        val metadata = MediaMetadata.Builder()
-            .setTitle(AudioBridge.currentTitle)
-            .setArtist(AudioBridge.currentArtist)
-            .apply {
-                AudioBridge.currentCoverUrl?.let { setArtworkUri(Uri.parse(it)) }
-            }
-            .build()
-
+        val metadata = buildCurrentMediaMetadata()
         val item = MediaItem.Builder()
             .setUri(url)
             .setMediaMetadata(metadata)
@@ -588,16 +748,14 @@ class AudioService : MediaSessionService() {
         AudioBridge.currentTitle = title
         AudioBridge.currentArtist = artist
         AudioBridge.currentCoverUrl = coverUrl
+        if (AudioBridge.externalWebViewMode) {
+            notifyExternalSessionState(itemChanged = true)
+            return
+        }
         ensureForegroundNotification()
         val exo = player ?: return
         val current = exo.currentMediaItem ?: return
-        val meta = MediaMetadata.Builder()
-            .setTitle(title)
-            .setArtist(artist)
-            .apply {
-                coverUrl?.let { setArtworkUri(Uri.parse(it)) }
-            }
-            .build()
+        val meta = buildCurrentMediaMetadata()
         val updated = current.buildUpon().setMediaMetadata(meta).build()
         exo.replaceMediaItem(exo.currentMediaItemIndex, updated)
     }
