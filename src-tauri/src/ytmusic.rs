@@ -1048,7 +1048,7 @@ async fn resolve_via_innertube(
     video_id: &str,
     proxy: &ProxyConfig,
     start_idx: usize,
-) -> Option<(String, String)> {
+) -> Option<(String, String, bool)> {
     let endpoints = [
         "https://music.youtube.com/youtubei/v1/player?prettyPrint=false",
         "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
@@ -1057,18 +1057,15 @@ async fn resolve_via_innertube(
         mode: crate::models::ProxyMode::Direct,
         url: String::new(),
     };
-    let mut proxy_candidates: Vec<&ProxyConfig> = Vec::with_capacity(2);
+    let mut proxy_candidates: Vec<(&ProxyConfig, bool)> = Vec::with_capacity(2);
     if proxy.mode == crate::models::ProxyMode::Warp {
-        // When a system VPN is active (common on Android), Direct succeeds in ~200ms while
-        // local TLS fragmentation may be dropped by the VPN tunnel; if Direct is blocked,
-        // fall through to Warp (DoH + TLS fragmenter).
-        proxy_candidates.push(&direct_cfg);
-        proxy_candidates.push(proxy);
+        proxy_candidates.push((&direct_cfg, true));
+        proxy_candidates.push((proxy, false));
     } else {
-        proxy_candidates.push(proxy);
+        proxy_candidates.push((proxy, proxy.mode == crate::models::ProxyMode::Direct));
     }
 
-    for cand_proxy in proxy_candidates {
+    for (cand_proxy, is_direct) in proxy_candidates {
         for prof in INNERTUBE_CLIENTS.iter().skip(start_idx) {
             let Ok(client) = build_client(cand_proxy, prof.ua) else {
                 continue;
@@ -1111,7 +1108,7 @@ async fn resolve_via_innertube(
                     continue;
                 };
                 if let Some(url) = extract_best_audio_url(&val) {
-                    return Some((url, prof.ua.to_string()));
+                    return Some((url, prof.ua.to_string(), is_direct));
                 }
                 if let Some(st) = val.get("playabilityStatus") {
                     eprintln!("[ytmusic] {} no audio url: {}", prof.name, st);
@@ -1126,17 +1123,110 @@ async fn resolve_via_innertube(
 pub async fn resolve_via_innertube_only(
     video_id: &str,
     proxy: &ProxyConfig,
-) -> Option<(String, String)> {
-    resolve_via_innertube(video_id, proxy, 0).await
+) -> Option<(String, String, Option<String>)> {
+    resolve_via_innertube(video_id, proxy, 0)
+        .await
+        .map(|(u, ua, is_direct)| {
+            let pb_proxy = if is_direct {
+                None
+            } else {
+                crate::config::mpv_proxy_arg(proxy)
+            };
+            (u, ua, pb_proxy)
+        })
 }
 
+pub async fn resolve_stream_with_route(
+    video_id: &str,
+    proxy: &ProxyConfig,
+) -> anyhow::Result<(String, String, Option<String>)> {
+    if let Some((url, ua, is_direct)) = resolve_via_innertube(video_id, proxy, 0).await {
+        let playback_proxy = if is_direct {
+            None
+        } else {
+            crate::config::mpv_proxy_arg(proxy)
+        };
+        return Ok((url, ua, playback_proxy));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        if let Some(hit) = resolve_via_ytdlp(video_id, proxy).await {
+            return Ok(hit);
+        }
+    }
+    let (url, ua) = crate::yt_fallback::resolve_stream_fallback(video_id, proxy).await?;
+    Ok((url, ua, crate::config::mpv_proxy_arg(proxy)))
+}
+
+#[cfg(not(target_os = "android"))]
+async fn resolve_via_ytdlp(
+    video_id: &str,
+    proxy: &ProxyConfig,
+) -> Option<(String, String, Option<String>)> {
+    let yt_url = format!("https://music.youtube.com/watch?v={video_id}");
+    let ytdlp_bin = crate::config::resolve_tool_bin("yt-dlp");
+    let mut proxy_attempts: Vec<Option<String>> = Vec::new();
+    if proxy.mode == crate::models::ProxyMode::Warp {
+        proxy_attempts.push(None);
+        if let Some(p) = crate::config::mpv_proxy_arg(proxy).filter(|s| !s.is_empty()) {
+            proxy_attempts.push(Some(p));
+        }
+    } else {
+        proxy_attempts.push(crate::config::mpv_proxy_arg(proxy).filter(|s| !s.is_empty()));
+    }
+
+    for p_opt in proxy_attempts {
+        let mut cmd = tokio::process::Command::new(&ytdlp_bin);
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000);
+        cmd.arg("-f")
+            .arg("bestaudio/best")
+            .arg("--print")
+            .arg("%(url)s")
+            .arg("--print")
+            .arg("%(http_headers.User-Agent)s")
+            .arg("--no-warnings")
+            .arg("--no-playlist")
+            .arg("--no-check-certificates")
+            .kill_on_drop(true);
+
+        if std::path::Path::new("/usr/bin/node").exists() {
+            cmd.arg("--js-runtimes").arg("node:/usr/bin/node");
+        }
+        if let Some(ref p) = p_opt {
+            cmd.arg("--proxy").arg(p);
+        }
+        cmd.arg(&yt_url);
+
+        if let Ok(Ok(out)) =
+            tokio::time::timeout(std::time::Duration::from_secs(20), cmd.output()).await
+        {
+            if out.status.success() {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let mut lines = stdout.lines();
+                if let Some(stream_url) = lines.find(|l| l.starts_with("http")) {
+                    let ua = lines
+                        .next()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty() && *s != "NA")
+                        .unwrap_or(YT_UA)
+                        .to_string();
+                    return Some((stream_url.trim().to_string(), ua, p_opt));
+                }
+            }
+        }
+    }
+    None
+}
+
+#[allow(dead_code)]
 pub async fn resolve_stream_url(
     video_id: &str,
     proxy: &ProxyConfig,
 ) -> anyhow::Result<(String, String)> {
     // 1. Multi-client InnerTube resolution (works natively on both Android & Desktop)
-    if let Some(hit) = resolve_via_innertube(video_id, proxy, 0).await {
-        return Ok(hit);
+    if let Some((url, ua, _)) = resolve_via_innertube(video_id, proxy, 0).await {
+        return Ok((url, ua));
     }
 
     // 2. Desktop fallback: yt-dlp with node runtime for ciphered streams
@@ -1203,8 +1293,8 @@ pub async fn resolve_stream_url_fallback(
     video_id: &str,
     proxy: &ProxyConfig,
 ) -> anyhow::Result<(String, String)> {
-    if let Some(hit) = resolve_via_innertube(video_id, proxy, 1).await {
-        return Ok(hit);
+    if let Some((url, ua, _)) = resolve_via_innertube(video_id, proxy, 1).await {
+        return Ok((url, ua));
     }
     if let Ok(fb) = crate::yt_fallback::resolve_stream_fallback(video_id, proxy).await {
         return Ok(fb);
