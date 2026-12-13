@@ -1059,8 +1059,16 @@ async fn resolve_via_innertube(
     };
     let mut proxy_candidates: Vec<(&ProxyConfig, bool)> = Vec::with_capacity(2);
     if proxy.mode == crate::models::ProxyMode::Warp {
-        proxy_candidates.push((&direct_cfg, true));
-        proxy_candidates.push((proxy, false));
+        #[cfg(target_os = "android")]
+        {
+            proxy_candidates.push((&direct_cfg, true));
+            proxy_candidates.push((proxy, false));
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            proxy_candidates.push((proxy, false));
+            proxy_candidates.push((&direct_cfg, true));
+        }
     } else {
         proxy_candidates.push((proxy, proxy.mode == crate::models::ProxyMode::Direct));
     }
@@ -1140,6 +1148,12 @@ pub async fn resolve_stream_with_route(
     video_id: &str,
     proxy: &ProxyConfig,
 ) -> anyhow::Result<(String, String, Option<String>)> {
+    #[cfg(not(target_os = "android"))]
+    {
+        if let Some(hit) = resolve_via_ytdlp(video_id, proxy).await {
+            return Ok(hit);
+        }
+    }
     if let Some((url, ua, is_direct)) = resolve_via_innertube(video_id, proxy, 0).await {
         let playback_proxy = if is_direct {
             None
@@ -1147,12 +1161,6 @@ pub async fn resolve_stream_with_route(
             crate::config::mpv_proxy_arg(proxy)
         };
         return Ok((url, ua, playback_proxy));
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        if let Some(hit) = resolve_via_ytdlp(video_id, proxy).await {
-            return Ok(hit);
-        }
     }
     let (url, ua) = crate::yt_fallback::resolve_stream_fallback(video_id, proxy).await?;
     Ok((url, ua, crate::config::mpv_proxy_arg(proxy)))
@@ -1289,12 +1297,41 @@ pub async fn resolve_stream_url(
     anyhow::bail!("Не удалось получить аудиопоток YouTube Music (проверьте прокси)")
 }
 
+#[allow(dead_code)]
+pub async fn resolve_stream_with_route_fallback(
+    video_id: &str,
+    proxy: &ProxyConfig,
+) -> anyhow::Result<(String, String, Option<String>)> {
+    #[cfg(not(target_os = "android"))]
+    {
+        if let Some(hit) = resolve_via_ytdlp(video_id, proxy).await {
+            return Ok(hit);
+        }
+    }
+    if let Some((url, ua, is_direct)) = resolve_via_innertube(video_id, proxy, 1).await {
+        let px = if is_direct {
+            None
+        } else {
+            crate::config::mpv_proxy_arg(proxy)
+        };
+        return Ok((url, ua, px));
+    }
+    let (url, ua) = crate::yt_fallback::resolve_stream_fallback(video_id, proxy).await?;
+    Ok((url, ua, crate::config::mpv_proxy_arg(proxy)))
+}
+
 pub async fn resolve_stream_url_fallback(
     video_id: &str,
     proxy: &ProxyConfig,
 ) -> anyhow::Result<(String, String)> {
     if let Some((url, ua, _)) = resolve_via_innertube(video_id, proxy, 1).await {
         return Ok((url, ua));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        if let Some((url, ua, _)) = resolve_via_ytdlp(video_id, proxy).await {
+            return Ok((url, ua));
+        }
     }
     if let Ok(fb) = crate::yt_fallback::resolve_stream_fallback(video_id, proxy).await {
         return Ok(fb);

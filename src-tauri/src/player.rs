@@ -185,6 +185,7 @@ impl MpvEngine {
                         match cmd {
                             MpvCmd::Load { url, proxy, user_agent } => {
                                 let p_val = proxy.unwrap_or_default();
+                                eprintln!("[mpv] load host={} proxy={:?}", url.split('/').nth(2).unwrap_or("local"), p_val);
                                 let c = json!({"command": ["set_property", "http-proxy", p_val]}).to_string() + "\n";
                                 let _ = writer.write_all(c.as_bytes()).await;
                                 let ua_val = user_agent.unwrap_or_else(|| "mpv".to_string());
@@ -257,13 +258,20 @@ impl MpvEngine {
                                             _ => {}
                                         }
                                     }
-                                    "end-file"
-                                        if matches!(
-                                            val.get("reason").and_then(|v| v.as_str()),
-                                            Some("eof" | "error")
-                                        ) =>
-                                    {
-                                        let _ = event_tx.send(PlayerEvent::TrackEnded);
+                                    "end-file" => {
+                                        let reason = val.get("reason").and_then(|v| v.as_str()).unwrap_or("");
+                                        if reason != "eof" && reason != "stop" && reason != "redirect" {
+                                            eprintln!("[mpv] end-file: {line}");
+                                        }
+                                        if reason == "eof" {
+                                            let _ = event_tx.send(PlayerEvent::TrackEnded);
+                                        } else if reason == "error" {
+                                            let f_err = val
+                                                .get("file_error")
+                                                .and_then(|v| v.as_str())
+                                                .unwrap_or("Ошибка воспроизведения потока");
+                                            let _ = event_tx.send(PlayerEvent::Error(format!("mpv: {f_err}")));
+                                        }
                                     }
                                     _ => {}
                                 }
