@@ -122,6 +122,8 @@ class AudioService : MediaSessionService() {
                 return
             }
             val wv = ytPlayerWebView ?: return
+            wv.onResume()
+            wv.resumeTimers()
             val vol = AudioBridge.currentVolume.coerceIn(0f, 1f)
             val wantPause = ytPlayerPausedDesired
             val js = "(function(){var v=document.querySelector('video,audio');if(!v)return '[]';v.muted=false;v.volume=$vol;if(!$wantPause&&v.paused&&!v.ended&&v.readyState>=2){v.play().catch(function(){});}return JSON.stringify([v.currentTime||0,isFinite(v.duration)?v.duration:0,!!v.paused,!!v.ended,v.readyState||0]);})();"
@@ -443,7 +445,7 @@ class AudioService : MediaSessionService() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     if (ytPlayerGen != gen) return
-                    val js = "(function(){try{try{Object.defineProperty(document,'hidden',{get:function(){return false;},configurable:true});Object.defineProperty(document,'visibilityState',{get:function(){return 'visible';},configurable:true});}catch(_e){}var p=function(){var v=document.querySelector('video,audio');if(v){v.muted=false;v.volume=${AudioBridge.currentVolume.coerceIn(0f, 1f)};if(v.paused)v.play().catch(function(){});}var b=document.querySelector('#play-pause-button,.ytmusic-player-bar tp-yt-paper-icon-button,button.ytp-large-play-button');if(b&&(!v||v.paused))b.click();};p();setTimeout(p,400);setTimeout(p,1100);}catch(e){}})();"
+                    val js = "(function(){try{try{Object.defineProperty(document,'hidden',{get:function(){return false;},configurable:true});Object.defineProperty(document,'visibilityState',{get:function(){return 'visible';},configurable:true});window.addEventListener('visibilitychange',function(e){e.stopImmediatePropagation();},true);window.addEventListener('pagehide',function(e){e.stopImmediatePropagation();},true);}catch(_e){}var p=function(){var v=document.querySelector('video,audio');if(v){v.muted=false;v.volume=${AudioBridge.currentVolume.coerceIn(0f, 1f)};if(v.paused)v.play().catch(function(){});}var b=document.querySelector('#play-pause-button,.ytmusic-player-bar tp-yt-paper-icon-button,button.ytp-large-play-button');if(b&&(!v||v.paused))b.click();};p();setTimeout(p,400);setTimeout(p,1100);}catch(e){}})();"
                     view?.evaluateJavascript(js, null)
                 }
             }
@@ -452,6 +454,13 @@ class AudioService : MediaSessionService() {
                 ytPollScheduled = true
                 AudioBridge.mainHandler.postDelayed(ytPollRunnable, 350L)
             }
+        }
+    }
+
+    fun keepWebViewAlive() {
+        ytPlayerWebView?.let { wv ->
+            wv.onResume()
+            wv.resumeTimers()
         }
     }
 

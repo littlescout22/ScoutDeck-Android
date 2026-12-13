@@ -125,21 +125,31 @@ jobs:
         run: cargo tauri android build --apk --target aarch64
 
       - name: Sign APK for direct installation
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
         run: |
           APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
           echo "Found APK: $APK"
-          keytool -genkeypair -v -keystore /tmp/scoutdeck.keystore -alias scoutdeck -keyalg RSA -keysize 2048 -validity 10000 -storepass scoutdeck -keypass scoutdeck -dname "CN=ScoutDeck,O=littlescout,C=RU"
-          $ANDROID_HOME/build-tools/34.0.0/apksigner sign --ks /tmp/scoutdeck.keystore --ks-pass pass:scoutdeck --key-pass pass:scoutdeck --out ScoutDeck-android-arm64.apk "$APK"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > /tmp/scoutdeck.keystore
+            PASS="${KEYSTORE_PASS:-android123}"
+          else
+            keytool -genkeypair -v -keystore /tmp/scoutdeck.keystore -alias scoutdeck -keyalg RSA -keysize 2048 -validity 10000 -storepass scoutdeck -keypass scoutdeck -dname "CN=ScoutDeck,O=littlescout,C=RU"
+            PASS="scoutdeck"
+          fi
+          $ANDROID_HOME/build-tools/34.0.0/zipalign -f 4 "$APK" /tmp/scoutdeck-aligned.apk
+          $ANDROID_HOME/build-tools/34.0.0/apksigner sign --ks /tmp/scoutdeck.keystore --ks-pass "pass:$PASS" --key-pass "pass:$PASS" --out ScoutDeck-arm64.apk /tmp/scoutdeck-aligned.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ScoutDeck-android-arm64
-          path: ScoutDeck-android-arm64.apk
+          name: ScoutDeck-arm64
+          path: ScoutDeck-arm64.apk
           if-no-files-found: error
 
       - name: Attach APK to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: ScoutDeck-android-arm64.apk
+          files: ScoutDeck-arm64.apk

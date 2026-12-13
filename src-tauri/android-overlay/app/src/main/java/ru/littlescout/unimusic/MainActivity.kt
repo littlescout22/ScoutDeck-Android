@@ -11,6 +11,8 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 
 class MainActivity : TauriActivity() {
+  private var mainWebView: WebView? = null
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
@@ -23,6 +25,7 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    mainWebView = webView
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
         webView.evaluateJavascript("(function(){ return window.__scoutdeckHandleBack ? window.__scoutdeckHandleBack() : false; })()") { res ->
@@ -32,5 +35,26 @@ class MainActivity : TauriActivity() {
         }
       }
     })
+  }
+
+  private fun keepBackgroundPlaybackTimersAlive() {
+    if (!AudioBridge.isPaused || AudioBridge.externalWebViewMode) {
+      mainWebView?.resumeTimers()
+      AudioBridge.service?.keepWebViewAlive()
+      AudioBridge.mainHandler.postDelayed({
+        mainWebView?.resumeTimers()
+        AudioBridge.service?.keepWebViewAlive()
+      }, 80L)
+    }
+  }
+
+  override fun onPause() {
+    super.onPause()
+    keepBackgroundPlaybackTimersAlive()
+  }
+
+  override fun onStop() {
+    super.onStop()
+    keepBackgroundPlaybackTimersAlive()
   }
 }
