@@ -4,7 +4,7 @@
 
 # ScoutDeck Android
 
-**Мобильный музыкальный клиент для VK Музыки и YouTube Music в стиле VK X AMOLED**
+**Мобильный музыкальный клиент для VK Музыки и YouTube Music в стиле AMOLED**
 
 [![Release](https://img.shields.io/github/v/release/littlescout22/ScoutDeck-Android?style=for-the-badge&color=4e8cff&labelColor=0d0e12)](https://github.com/littlescout22/ScoutDeck-Android/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Android%20(arm64)-22c55e?style=for-the-badge&labelColor=0d0e12)](https://github.com/littlescout22/ScoutDeck-Android/releases/latest)
@@ -26,7 +26,7 @@
 
 ## Что нового в v2.2.0
 
-- **Полный редизайн UI в стиле VK X AMOLED**: чистый `#0D0E12` фон, сквиркл-кнопка Play (`#4E8CFF`), безрамочный список треков, мини-плеер с прогресс-полосой и полноэкранный плеер с вкладками **Обложка / Винил / Текст**.
+- **Полный редизайн UI в стиле AMOLED**: чистый `#0D0E12` фон, сквиркл-кнопка Play (`#4E8CFF`), безрамочный список треков, мини-плеер с прогресс-полосой и полноэкранный плеер с вкладками **Обложка / Винил / Текст**.
 - **Плавные 120fps жесты**: свайп вверх/вниз для открытия и закрытия плеера, свайп влево/вправо для переключения треков без мерцания обложек и без тяжёлого blur.
 - **Темы и акценты**: 4 темы (**AMOLED**, **Полночь**, **Изумруд**, **Графит**) и 6 акцентных цветов с мгновенным переключением.
 - **Стабильный YouTube Music на Android**: воспроизведение через нативный `ExoPlayer` и встроенный `WebView`-режим для обхода ограничений, а также режим **Авто-обход (DoH + TLS)** и поддержка системного VPN.

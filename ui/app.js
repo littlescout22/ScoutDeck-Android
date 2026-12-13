@@ -107,7 +107,7 @@ const THEMES = [
 ];
 
 const ACCENTS = [
-  ['#4e8cff', 'VK X Синий'],
+  ['#4e8cff', 'Синий'],
   ['#ffcc26', 'Яндекс Золото'],
   ['#38bdf8', 'Циан'],
   ['#34d399', 'Изумруд'],
@@ -401,7 +401,7 @@ function applySnapshot(snap) {
   syncActiveTrackRow();
 }
 
-// Track Rendering (Borderless VK X rows)
+// Track Rendering (Borderless rows)
 function renderTrackList(tracks, options = {}) {
   if (!tracks || tracks.length === 0) {
     return `<p class="vkx-sub" style="padding:18px 2px;">Ничего не найдено</p>`;
@@ -912,7 +912,7 @@ function renderPlaylistView(tracks, title, options = {}) {
   });
 }
 
-// View 1: Home (VK X Concept 1)
+// View 1: Home
 async function renderHome(force = false) {
   const renderId = ++activeRenderSeq;
   contentEl.innerHTML = `<p class="vkx-sub" style="padding:14px 2px;">Загружаю обзор...</p>`;

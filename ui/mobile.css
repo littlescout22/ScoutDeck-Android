@@ -1,4 +1,4 @@
-/* ScoutDeck Android - VK X Inspired Standalone Mobile UI */
+/* ScoutDeck Android - AMOLED Standalone Mobile UI */
 
 :root {
   --bg: #0d0e12;
@@ -603,7 +603,7 @@ input, textarea {
   border: 1px solid var(--border);
 }
 
-/* Borderless VK X Track List */
+/* Borderless Track List */
 .vkx-track-list {
   display: flex;
   flex-direction: column;
