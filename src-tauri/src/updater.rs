@@ -88,6 +88,22 @@ fn parse_semver(raw: &str) -> (u64, u64, u64) {
 }
 
 fn pick_asset(assets: &[GithubAsset]) -> (Option<GithubAsset>, bool) {
+    if cfg!(target_os = "android") {
+        if let Some(a) = assets.iter().find(|a| {
+            let n = a.name.to_ascii_lowercase();
+            n.ends_with(".apk") && (n.contains("arm64") || n.contains("aarch64") || n.contains("universal"))
+        }) {
+            return (Some(a.clone()), true);
+        }
+        if let Some(a) = assets
+            .iter()
+            .find(|a| a.name.to_ascii_lowercase().ends_with(".apk"))
+        {
+            return (Some(a.clone()), true);
+        }
+        return (None, false);
+    }
+
     if cfg!(windows) {
         // Prefer standalone portable .exe or .zip over NSIS -setup.exe for direct self-replace
         if let Some(a) = assets.iter().find(|a| {

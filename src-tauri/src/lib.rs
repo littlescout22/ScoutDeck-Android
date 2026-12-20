@@ -17,7 +17,7 @@ mod ytmusic;
 use crate::config::{load_config, load_session, mpv_proxy_arg, save_config, save_session, LastSession};
 use crate::models::{AppConfig, PlayerSnapshot, Playlist, RepeatMode, Source, Track};
 use crate::mpris::{MprisCommand, MprisServer};
-use crate::player::{pick_next_index, pick_prev_index, MpvCmd, MpvEngine, PlayerEvent};
+use crate::player::{pick_next_index, pick_prev_index, MpvCmd, MpvEngine, PlayerEvent, ShuffleState};
 use crate::tray::{TrayHandle, TrayState};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -39,6 +39,7 @@ struct AppState {
     caching_in_progress: Arc<Mutex<std::collections::HashSet<String>>>,
     download_queue: Arc<Mutex<Vec<DownloadItem>>>,
     download_notify: Arc<tokio::sync::Notify>,
+    shuffle_state: Arc<Mutex<ShuffleState>>,
     has_loaded: AtomicBool,
     play_generation: AtomicU64,
     resolving_generation: AtomicU64,
@@ -290,10 +291,12 @@ async fn play_track_at_index(state: &AppState, index: usize) -> Result<(), Strin
                         let res = resolve_yt_stream_smart(&state.app_handle, &track.id, &cfg.proxies.yt)
                             .await
                             .map_err(|e| e.to_string())?;
-                        state.stream_cache.write().await.insert(
-                            track.id.clone(),
-                            (res.0.clone(), res.1.clone(), res.2.clone(), std::time::Instant::now()),
-                        );
+                        if !res.0.starts_with("webview-yt://") {
+                            state.stream_cache.write().await.insert(
+                                track.id.clone(),
+                                (res.0.clone(), res.1.clone(), res.2.clone(), std::time::Instant::now()),
+                            );
+                        }
                         res
                     };
                     Ok((url, playback_proxy, Some(ua)))
@@ -379,7 +382,7 @@ async fn play_track_at_index(state: &AppState, index: usize) -> Result<(), Strin
     emit_snapshot(state).await;
     persist_session_now(state).await;
 
-    if !is_local_file && cfg.cache_tracks {
+    if !is_local_file && cfg.cache_tracks && !url_for_cache.starts_with("webview-yt://") {
         let key = audio_cache::track_cache_key(&track_for_cache);
         let in_prog = state.caching_in_progress.clone();
         let dl_queue = state.download_queue.clone();
@@ -1235,6 +1238,15 @@ async fn play_queue(
     playlist: Option<Playlist>,
     state: State<'_, Arc<AppState>>,
 ) -> Result<(), String> {
+    if tracks.is_empty() || start_index >= tracks.len() {
+        return Err("Индекс вне очереди".into());
+    }
+    let start_id = tracks.get(start_index).map(|t| t.id.clone());
+    state
+        .shuffle_state
+        .lock()
+        .await
+        .reset_with_current(&tracks, start_id.as_deref());
     {
         let mut snap = state.snapshot.write().await;
         snap.queue = tracks;
@@ -1272,7 +1284,13 @@ async fn advance_or_auto_wave(state: &Arc<AppState>, stop_on_empty: bool) -> Res
         let snap = state.snapshot.read().await;
         let ids: std::collections::HashSet<String> =
             snap.queue.iter().map(|t| t.id.clone()).collect();
-        (pick_next_index(&snap), snap.current_track.clone(), ids)
+        let next = if snap.shuffle {
+            let mut sh = state.shuffle_state.lock().await;
+            sh.pick_next(&snap.queue, snap.queue_index.unwrap_or(0), snap.repeat)
+        } else {
+            pick_next_index(&snap)
+        };
+        (next, snap.current_track.clone(), ids)
     };
     if let Some(idx) = next_idx {
         return play_track_at_index(state, idx).await;
@@ -1355,11 +1373,22 @@ async fn prev_track(state: State<'_, Arc<AppState>>) -> Result<(), String> {
     let pos = state.snapshot.read().await.position;
     if pos > 4.0 {
         state.mpv.send(MpvCmd::Seek(0.0));
+        {
+            let mut snap = state.snapshot.write().await;
+            snap.position = 0.0;
+        }
+        emit_snapshot(&state).await;
         return Ok(());
     }
     let prev_idx = {
         let snap = state.snapshot.read().await;
-        pick_prev_index(&snap)
+        if snap.shuffle {
+            let mut sh = state.shuffle_state.lock().await;
+            sh.pick_prev(&snap.queue, snap.queue_index.unwrap_or(0))
+                .or_else(|| pick_prev_index(&snap))
+        } else {
+            pick_prev_index(&snap)
+        }
     };
     if let Some(idx) = prev_idx {
         play_track_at_index(&state, idx).await?;
@@ -1420,9 +1449,21 @@ async fn set_volume(volume: f64, state: State<'_, Arc<AppState>>) -> Result<(), 
 
 #[tauri::command]
 async fn toggle_shuffle(state: State<'_, Arc<AppState>>) -> Result<(), String> {
-    {
+    let (enabled, queue, cur_id) = {
         let mut snap = state.snapshot.write().await;
         snap.shuffle = !snap.shuffle;
+        (
+            snap.shuffle,
+            snap.queue.clone(),
+            snap.current_track.as_ref().map(|t| t.id.clone()),
+        )
+    };
+    if enabled {
+        let mut sh = state.shuffle_state.lock().await;
+        if let Some(cid) = cur_id.as_deref() {
+            sh.record_played(cid);
+        }
+        sh.rebuild_upcoming(&queue, cur_id.as_deref());
     }
     emit_snapshot(&state).await;
     Ok(())
@@ -1580,19 +1621,25 @@ async fn search_all(
     let want_vk = (mode == "all" || mode == "vk") && cfg.vk_token.is_some();
     let want_yt = mode == "all" || mode == "yt";
 
-    let vk_res = if want_vk {
-        vkmusic::search(cfg.vk_token.as_deref().unwrap(), q, 25, &cfg.proxies.vk)
-            .await
-            .unwrap_or_default()
-    } else {
-        Vec::new()
+    let vk_fut = async {
+        if want_vk {
+            vkmusic::search(cfg.vk_token.as_deref().unwrap(), q, 25, &cfg.proxies.vk)
+                .await
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        }
     };
 
-    let yt_res = if want_yt {
-        ytmusic::search(q, &cfg.proxies.yt).await.unwrap_or_default()
-    } else {
-        Vec::new()
+    let yt_fut = async {
+        if want_yt {
+            ytmusic::search(q, &cfg.proxies.yt).await.unwrap_or_default()
+        } else {
+            Vec::new()
+        }
     };
+
+    let (vk_res, yt_res) = tokio::join!(vk_fut, yt_fut);
 
     if mode == "vk" {
         return Ok(vk_res);
@@ -2083,7 +2130,87 @@ async fn install_update(download_url: String, app: AppHandle) -> Result<(), Stri
 #[cfg(target_os = "android")]
 #[tauri::command]
 async fn install_update(download_url: String, app: AppHandle) -> Result<(), String> {
-    open_external_url(download_url, app).await
+    let _ = app.emit(
+        "ota-progress",
+        serde_json::json!({
+            "stage": "downloading",
+            "percent": 0,
+            "message": "Скачивание APK 0%..."
+        }),
+    );
+
+    let client = reqwest::Client::builder()
+        .user_agent("ScoutDeck-Updater/2.0")
+        .timeout(std::time::Duration::from_secs(300))
+        .build()
+        .map_err(|e| format!("Ошибка HTTP-клиента: {e}"))?;
+
+    let mut resp = client
+        .get(&download_url)
+        .send()
+        .await
+        .map_err(|e| format!("Ошибка сети при скачивании APK: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Не удалось скачать APK: HTTP {}", resp.status()));
+    }
+
+    let total_len = resp.content_length().unwrap_or(0);
+    let mut bytes = Vec::with_capacity(total_len as usize);
+    let mut last_pct: u8 = 0;
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Обрыв загрузки APK: {e}"))?
+    {
+        bytes.extend_from_slice(&chunk);
+        if total_len > 0 {
+            let pct = ((bytes.len() as u64 * 100) / total_len).min(100) as u8;
+            if pct >= last_pct.saturating_add(5) || pct == 100 {
+                last_pct = pct;
+                let _ = app.emit(
+                    "ota-progress",
+                    serde_json::json!({
+                        "stage": "downloading",
+                        "percent": pct,
+                        "message": format!("Скачивание APK {pct}%...")
+                    }),
+                );
+            }
+        }
+    }
+
+    if bytes.len() < 4096 || !bytes.starts_with(b"PK") {
+        return Err("Скачанный файл не является корректным APK".into());
+    }
+
+    let cache_dir = app
+        .path()
+        .cache_dir()
+        .map_err(|e| format!("Не удалось получить cache_dir: {e}"))?;
+    let _ = std::fs::create_dir_all(&cache_dir);
+    let apk_path = cache_dir.join("scoutdeck-update.apk");
+    tokio::fs::write(&apk_path, &bytes)
+        .await
+        .map_err(|e| format!("Не удалось сохранить APK: {e}"))?;
+
+    let _ = app.emit(
+        "ota-progress",
+        serde_json::json!({
+            "stage": "installing",
+            "percent": 100,
+            "message": "Запуск установщика Android..."
+        }),
+    );
+
+    let path_str = apk_path.to_string_lossy().into_owned();
+    app.state::<AndroidPlayerHandle>()
+        .0
+        .run_mobile_plugin::<serde_json::Value>(
+            "installApk",
+            serde_json::json!({ "path": path_str }),
+        )
+        .map_err(|e| format!("{e}"))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -2775,6 +2902,7 @@ pub fn run() {
                 caching_in_progress: Arc::new(Mutex::new(std::collections::HashSet::new())),
                 download_queue: Arc::new(Mutex::new(Vec::new())),
                 download_notify: Arc::new(tokio::sync::Notify::new()),
+                shuffle_state: Arc::new(Mutex::new(ShuffleState::default())),
                 has_loaded: AtomicBool::new(false),
                 play_generation: AtomicU64::new(0),
                 resolving_generation: AtomicU64::new(0),
@@ -2952,8 +3080,6 @@ pub fn run() {
                                 s.is_buffering = buf;
                                 if buf {
                                     s.is_playing = false;
-                                } else if s.current_track.is_some() {
-                                    s.is_playing = true;
                                 }
                             }
                             emit_snapshot(&st_ev).await;
@@ -2975,6 +3101,7 @@ pub fn run() {
                             if let Some(track) = cur_track {
                                 if track.source == Source::Yt && retried_gen != Some(gen_now) {
                                     retried_gen = Some(gen_now);
+                                    st_ev.resolving_generation.store(gen_now, Ordering::SeqCst);
                                     st_ev.stream_cache.write().await.remove(&track.id);
                                     {
                                         let mut s = st_ev.snapshot.write().await;
@@ -2992,9 +3119,7 @@ pub fn run() {
                                             {
                                                 match resolve_yt_via_android_webview(&st_retry.app_handle, &tid).await {
                                                     Ok((u, ua)) => Ok((u, ua, None)),
-                                                    Err(_) => ytmusic::resolve_stream_url_fallback(&tid, &yt_proxy)
-                                                        .await
-                                                        .map(|(u, ua)| (u, ua, mpv_proxy_arg(&yt_proxy))),
+                                                    Err(_) => ytmusic::resolve_stream_with_route_fallback(&tid, &yt_proxy).await,
                                                 }
                                             }
                                             #[cfg(not(target_os = "android"))]
@@ -3002,15 +3127,23 @@ pub fn run() {
                                                 ytmusic::resolve_stream_with_route_fallback(&tid, &yt_proxy).await
                                             }
                                         };
+                                        let _ = st_retry.resolving_generation.compare_exchange(
+                                            gen_now,
+                                            0,
+                                            Ordering::SeqCst,
+                                            Ordering::SeqCst,
+                                        );
                                         match fb_res {
                                             Ok((u, ua, px)) => {
                                                 if st_retry.play_generation.load(Ordering::SeqCst) != gen_now {
                                                     return;
                                                 }
-                                                st_retry.stream_cache.write().await.insert(
-                                                    tid,
-                                                    (u.clone(), ua.clone(), px.clone(), std::time::Instant::now()),
-                                                );
+                                                if !u.starts_with("webview-yt://") {
+                                                    st_retry.stream_cache.write().await.insert(
+                                                        tid,
+                                                        (u.clone(), ua.clone(), px.clone(), std::time::Instant::now()),
+                                                    );
+                                                }
                                                 st_retry.mpv.send(MpvCmd::Load {
                                                     url: u,
                                                     proxy: px,

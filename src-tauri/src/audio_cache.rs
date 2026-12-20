@@ -134,7 +134,13 @@ async fn download_via_reqwest(
     dest: &Path,
 ) -> anyhow::Result<()> {
     let client = build_download_client(proxy, user_agent)?;
-    let mut resp = client.get(stream_url).send().await?;
+    let mut req = client.get(stream_url);
+    if stream_url.contains("googlevideo.com") && user_agent.starts_with("Mozilla/") {
+        req = req
+            .header("Origin", "https://music.youtube.com")
+            .header("Referer", "https://music.youtube.com/");
+    }
+    let mut resp = req.send().await?;
     if !resp.status().is_success() {
         anyhow::bail!("HTTP {} при загрузке аудио для кэша", resp.status());
     }
@@ -229,12 +235,15 @@ pub async fn cache_track_opus(
     let dl_res = download_via_reqwest(stream_url, user_agent, proxy, &src_tmp).await;
     if let Err(e) = dl_res {
         let _ = tokio::fs::remove_file(&src_tmp).await;
+        #[cfg(not(target_os = "android"))]
         if track.source == Source::Yt {
             eprintln!("[audio_cache] reqwest не смог скачать YT ({e}), пробую yt-dlp...");
             download_yt_via_ytdlp(&track.id, proxy, &src_tmp).await?;
         } else {
             return Err(e);
         }
+        #[cfg(target_os = "android")]
+        return Err(e);
     }
 
     let ffmpeg_bin = crate::config::resolve_tool_bin("ffmpeg");

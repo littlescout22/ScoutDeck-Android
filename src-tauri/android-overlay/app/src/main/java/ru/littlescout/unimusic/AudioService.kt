@@ -529,17 +529,19 @@ class AudioService : MediaSessionService() {
     }
 
     private fun ensureForegroundNotification() {
-        ensureNotificationChannel()
-        val notification = buildPlaybackNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceCompat.startForeground(
-                this,
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        runCatching {
+            ensureNotificationChannel()
+            val notification = buildPlaybackNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
         }
     }
 
@@ -673,6 +675,13 @@ class AudioService : MediaSessionService() {
         }
     }
 
+    private val baseOkHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+
     @OptIn(UnstableApi::class)
     fun loadTrack(url: String, proxyUrl: String?, userAgent: String?) {
         stopYtWebViewPlayer()
@@ -685,9 +694,7 @@ class AudioService : MediaSessionService() {
         acquireWakeLock()
         ensureForegroundNotification()
 
-        val okBuilder = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+        val okBuilder = baseOkHttpClient.newBuilder()
 
         if (!proxyUrl.isNullOrBlank()) {
             runCatching {
@@ -729,7 +736,7 @@ class AudioService : MediaSessionService() {
     }
 
     fun setPaused(paused: Boolean) {
-        if (!paused) acquireWakeLock()
+        if (!paused) acquireWakeLock() else if (!AudioBridge.externalWebViewMode) releaseWakeLock()
         player?.playWhenReady = !paused
         ensureForegroundNotification()
     }
@@ -754,10 +761,12 @@ class AudioService : MediaSessionService() {
         }
         ensureForegroundNotification()
         val exo = player ?: return
+        val idx = exo.currentMediaItemIndex
         val current = exo.currentMediaItem ?: return
+        if (idx == C.INDEX_UNSET || idx < 0 || idx >= exo.mediaItemCount) return
         val meta = buildCurrentMediaMetadata()
         val updated = current.buildUpon().setMediaMetadata(meta).build()
-        exo.replaceMediaItem(exo.currentMediaItemIndex, updated)
+        exo.replaceMediaItem(idx, updated)
     }
 
     fun applyEq(bands: List<Double>, normalize: Boolean) {
@@ -813,5 +822,6 @@ class AudioService : MediaSessionService() {
     fun stopPlayback() {
         player?.stop()
         AudioBridge.isPaused = true
+        if (!AudioBridge.externalWebViewMode) releaseWakeLock()
     }
 }

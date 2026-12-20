@@ -972,20 +972,20 @@ pub(crate) struct InnerTubeProfile {
 
 pub(crate) const INNERTUBE_CLIENTS: &[InnerTubeProfile] = &[
     InnerTubeProfile {
-        name: "ANDROID_VR",
-        version: "1.60.19",
-        ua: "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-        os_name: "Android",
-        os_version: "12L",
-        android_sdk: Some(32),
-    },
-    InnerTubeProfile {
         name: "IOS",
         version: "20.10.4",
         ua: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
         os_name: "iOS",
         os_version: "18.3.2.22D82",
         android_sdk: None,
+    },
+    InnerTubeProfile {
+        name: "ANDROID_VR",
+        version: "1.60.19",
+        ua: "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+        os_name: "Android",
+        os_version: "12L",
+        android_sdk: Some(32),
     },
     InnerTubeProfile {
         name: "ANDROID",
@@ -1120,10 +1120,8 @@ async fn resolve_via_innertube(
                 }
                 if let Some(st) = val.get("playabilityStatus") {
                     let status_str = st.get("status").and_then(|s| s.as_str()).unwrap_or("");
-                    eprintln!("[ytmusic] {} no audio url: {}", prof.name, st);
-                    if status_str == "LOGIN_REQUIRED" {
-                        continue 'proxy_loop;
-                    }
+                    eprintln!("[ytmusic] {} no audio url ({}): {}", prof.name, status_str, st);
+                    continue;
                 }
             }
         }
@@ -1366,9 +1364,9 @@ mod tests {
 
     #[test]
     fn innertube_clients_order_and_fallback_skip() {
-        assert_eq!(INNERTUBE_CLIENTS[0].name, "ANDROID_VR");
+        assert_eq!(INNERTUBE_CLIENTS[0].name, "IOS");
         let names: Vec<&str> = INNERTUBE_CLIENTS.iter().map(|c| c.name).collect();
-        assert!(names.contains(&"IOS"));
+        assert!(names.contains(&"ANDROID_VR"));
         assert!(names.contains(&"ANDROID"));
         assert!(names.contains(&"TVHTML5_SIMPLY_EMBEDDED_PLAYER"));
         assert!(INNERTUBE_CLIENTS[1..].len() >= 3);

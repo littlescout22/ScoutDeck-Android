@@ -508,7 +508,9 @@ function bindTrackClicks(container, tracks, playlistObj = null) {
       const idx = Number(btn.dataset.removeIdx);
       try {
         await invoke('remove_from_queue', { index: idx });
-        renderQueue();
+        const snap = await invoke('get_snapshot').catch(() => null);
+        if (snap) playerSnapshot = snap;
+        if (currentView === 'queue') renderQueue();
       } catch (err) {
         showToast('Ошибка: ' + err);
       }
@@ -526,6 +528,12 @@ function bindTrackClicks(container, tracks, playlistObj = null) {
         await invoke('remove_track_from_yt_playlist', { playlistId, track });
         tracks.splice(idx, 1);
         btn.closest('.vkx-track-row')?.remove();
+        // Re-index remaining rows immediately so subsequent taps/deletes never hit the wrong track
+        container.querySelectorAll('.vkx-track-row').forEach((row, newIdx) => {
+          row.dataset.idx = String(newIdx);
+          const rmBtn = row.querySelector('[data-removeyt-idx]');
+          if (rmBtn) rmBtn.dataset.removeytIdx = String(newIdx);
+        });
         showToast(`Удалено из плейлиста: ${track.title}`);
       } catch (err) {
         showToast('Ошибка удаления: ' + err);
@@ -556,30 +564,37 @@ async function toggleTrackOfflineCache(track) {
   }
 }
 
+const pendingLikeIds = new Set();
+
 async function handleLikeOrSaveTrack(track) {
-  if (!track) return;
-  if (track.source === 'vk') {
-    try {
-      const liked = await invoke('toggle_like', { track });
-      track.liked = liked;
-      if (playerSnapshot?.current_track?.id === track.id) {
-        playerSnapshot.current_track.liked = liked;
-        btnLike?.classList.toggle('liked', liked);
-        btnLike?.setAttribute('aria-pressed', String(liked));
-        btnMiniLike?.classList.toggle('liked', liked);
-        btnMiniLike?.setAttribute('aria-pressed', String(liked));
+  if (!track || pendingLikeIds.has(track.id)) return;
+  pendingLikeIds.add(track.id);
+  try {
+    if (track.source === 'vk') {
+      try {
+        const liked = await invoke('toggle_like', { track });
+        track.liked = liked;
+        if (playerSnapshot?.current_track?.id === track.id) {
+          playerSnapshot.current_track.liked = liked;
+          btnLike?.classList.toggle('liked', liked);
+          btnLike?.setAttribute('aria-pressed', String(liked));
+          btnMiniLike?.classList.toggle('liked', liked);
+          btnMiniLike?.setAttribute('aria-pressed', String(liked));
+        }
+        showToast(liked ? 'Добавлено в Мою музыку VK' : 'Удалено из понравившихся VK');
+      } catch (err) {
+        showToast('Ошибка VK: ' + err);
       }
-      showToast(liked ? 'Добавлено в Мою музыку VK' : 'Удалено из понравившихся VK');
-    } catch (err) {
-      showToast('Ошибка VK: ' + err);
+    } else {
+      try {
+        const res = await invoke('save_track_to_yt_playlist', { track });
+        showToast(`Сохранено в «${res.playlist_title}»`);
+      } catch (err) {
+        showToast('Ошибка YT: ' + err);
+      }
     }
-  } else {
-    try {
-      const res = await invoke('save_track_to_yt_playlist', { track });
-      showToast(`Сохранено в «${res.playlist_title}»`);
-    } catch (err) {
-      showToast('Ошибка YT: ' + err);
-    }
+  } finally {
+    pendingLikeIds.delete(track.id);
   }
 }
 
@@ -902,13 +917,25 @@ function renderPlaylistView(tracks, title, options = {}) {
     }
   });
 
+  const pvFilterKeys = tracks.map((t) => `${t.title || ''}\n${t.artist || ''}`.toLowerCase());
+  let pvFilterTimer = null;
   document.getElementById('pv-filter-input')?.addEventListener('input', (e) => {
-    const q = e.target.value.trim().toLowerCase();
-    filtered = q
-      ? tracks.filter((t) => (t.title || '').toLowerCase().includes(q) || (t.artist || '').toLowerCase().includes(q))
-      : tracks;
-    visibleLimit = pageSize;
-    renderSlice();
+    const raw = e.target.value;
+    if (pvFilterTimer) clearTimeout(pvFilterTimer);
+    pvFilterTimer = setTimeout(() => {
+      const q = raw.trim().toLowerCase();
+      if (!q) {
+        filtered = tracks;
+      } else {
+        const next = [];
+        for (let i = 0; i < tracks.length; i++) {
+          if (pvFilterKeys[i].includes(q)) next.push(tracks[i]);
+        }
+        filtered = next;
+      }
+      visibleLimit = pageSize;
+      renderSlice();
+    }, 160);
   });
 }
 
@@ -1484,12 +1511,24 @@ async function renderOffline() {
       document.getElementById('off-shuffle-btn')?.addEventListener('click', () => {
         if (filtered.length) invoke('play_queue', { tracks: sampleShuffled(filtered), startIndex: 0 });
       });
+      const offFilterKeys = tracks.map((t) => `${t.title || ''}\n${t.artist || ''}`.toLowerCase());
+      let offFilterTimer = null;
       document.getElementById('off-filter-input')?.addEventListener('input', (e) => {
-        const q = e.target.value.trim().toLowerCase();
-        filtered = q
-          ? tracks.filter((t) => (t.title || '').toLowerCase().includes(q) || (t.artist || '').toLowerCase().includes(q))
-          : tracks;
-        draw();
+        const raw = e.target.value;
+        if (offFilterTimer) clearTimeout(offFilterTimer);
+        offFilterTimer = setTimeout(() => {
+          const q = raw.trim().toLowerCase();
+          if (!q) {
+            filtered = tracks;
+          } else {
+            const next = [];
+            for (let i = 0; i < tracks.length; i++) {
+              if (offFilterKeys[i].includes(q)) next.push(tracks[i]);
+            }
+            filtered = next;
+          }
+          draw();
+        }, 160);
       });
     }
   } catch (err) {
@@ -1554,7 +1593,18 @@ function renderQueue() {
 async function renderSettings() {
   const renderId = ++activeRenderSeq;
   contentEl.innerHTML = `<p class="vkx-sub" style="padding:14px 2px;">Загружаю настройки...</p>`;
-  appConfig = await invoke('get_config');
+  try {
+    appConfig = await invoke('get_config');
+  } catch (err) {
+    if (renderId !== activeRenderSeq) return;
+    contentEl.innerHTML = `
+      <div class="vkx-card" style="padding:16px;">
+        <p class="vkx-sub">Не удалось загрузить настройки: ${esc(err)}</p>
+        <button id="btn-retry-settings" type="button" class="vkx-btn-primary" style="margin-top:10px;">Повторить</button>
+      </div>`;
+    document.getElementById('btn-retry-settings')?.addEventListener('click', () => renderSettings());
+    return;
+  }
   if (renderId !== activeRenderSeq) return;
 
   const vkConnected = Boolean(appConfig.vk_cookie || appConfig.vk_token);
@@ -2104,15 +2154,18 @@ npSleepPill?.addEventListener('click', async () => {
   showToast('Таймер сна отменён');
 });
 
-btnPlay?.addEventListener('click', () => invoke('toggle_play'));
+const safeInvoke = (cmd, args = {}) =>
+  invoke(cmd, args).catch((err) => showToast('Ошибка: ' + err));
+
+btnPlay?.addEventListener('click', () => safeInvoke('toggle_play'));
 btnMiniPlay?.addEventListener('click', (e) => {
   e.stopPropagation();
-  invoke('toggle_play');
+  safeInvoke('toggle_play');
 });
-btnNext?.addEventListener('click', () => invoke('next_track'));
-btnPrev?.addEventListener('click', () => invoke('prev_track'));
-btnShuffle?.addEventListener('click', () => invoke('toggle_shuffle'));
-btnRepeat?.addEventListener('click', () => invoke('cycle_repeat'));
+btnNext?.addEventListener('click', () => safeInvoke('next_track'));
+btnPrev?.addEventListener('click', () => safeInvoke('prev_track'));
+btnShuffle?.addEventListener('click', () => safeInvoke('toggle_shuffle'));
+btnRepeat?.addEventListener('click', () => safeInvoke('cycle_repeat'));
 btnLike?.addEventListener('click', () => handleLikeOrSaveTrack(playerSnapshot?.current_track));
 btnMiniLike?.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -2127,7 +2180,7 @@ seekSlider?.addEventListener('input', () => {
 
 seekSlider?.addEventListener('change', () => {
   isSeeking = false;
-  invoke('seek_to', { position: Number(seekSlider.value) });
+  safeInvoke('seek_to', { position: Number(seekSlider.value) });
 });
 
 // Options sheet handlers
@@ -2529,9 +2582,12 @@ function initGestures() {
         npStage.style.transition = 'transform 0.14s ease-out, opacity 0.14s ease-out';
         npStage.style.transform = `translate3d(${dir * 42}px, 0, 0)`;
         npStage.style.opacity = '0';
-        if (dir < 0) invoke('next_track');
-        else invoke('prev_track');
-        setTimeout(() => {
+        if (dir < 0) safeInvoke('next_track');
+        else safeInvoke('prev_track');
+        if (npStage._resetTimer) clearTimeout(npStage._resetTimer);
+        npStage._resetTimer = setTimeout(() => {
+          npStage._resetTimer = 0;
+          if (tracking) return;
           npStage.style.transition = 'none';
           npStage.style.transform = `translate3d(${-dir * 28}px, 0, 0)`;
           void npStage.offsetWidth;
@@ -2769,19 +2825,28 @@ document.getElementById('btn-ota-install')?.addEventListener('click', () => {
   if (appConfig) {
     if (!localStorage.getItem('vkx_v2_migrated')) {
       localStorage.setItem('vkx_v2_migrated', '1');
-      appConfig = {
-        ...appConfig,
-        theme: 'obsidian',
-        accent_color: '#4e8cff',
-        deck_visual: 'cover',
-        cache_tracks: false
-      };
-      await invoke('save_app_config', { newCfg: appConfig }).catch(() => {});
+      let dirty = false;
+      if (!appConfig.theme) { appConfig.theme = 'obsidian'; dirty = true; }
+      if (!appConfig.accent_color) { appConfig.accent_color = '#4e8cff'; dirty = true; }
+      if (!appConfig.deck_visual) { appConfig.deck_visual = 'cover'; dirty = true; }
+      if (dirty) {
+        await invoke('save_app_config', { newCfg: appConfig }).catch(() => {});
+      }
     }
     applyTheme(appConfig.theme, appConfig.accent_color);
   } else {
     applyTheme('obsidian', '#4e8cff');
   }
+
+  // Re-sync player state after Android backgrounding / screen lock
+  const resyncAfterResume = async () => {
+    if (document.hidden) return;
+    isSeeking = false;
+    const fresh = await invoke('get_snapshot').catch(() => null);
+    if (fresh) applySnapshot(fresh);
+  };
+  document.addEventListener('visibilitychange', resyncAfterResume);
+  window.addEventListener('pageshow', resyncAfterResume);
 
   const snap = await invoke('get_snapshot').catch(() => null);
   if (snap) applySnapshot(snap);

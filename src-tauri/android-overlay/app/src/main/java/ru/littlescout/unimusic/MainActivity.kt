@@ -12,6 +12,12 @@ import androidx.core.content.ContextCompat
 
 class MainActivity : TauriActivity() {
   private var mainWebView: WebView? = null
+  private val keepAliveRunnable = Runnable {
+    if (!isFinishing && !isDestroyed) {
+      mainWebView?.resumeTimers()
+      AudioBridge.service?.keepWebViewAlive()
+    }
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -28,8 +34,9 @@ class MainActivity : TauriActivity() {
     mainWebView = webView
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
+        if (isFinishing || isDestroyed) return
         webView.evaluateJavascript("(function(){ return window.__scoutdeckHandleBack ? window.__scoutdeckHandleBack() : false; })()") { res ->
-          if (res != "true") {
+          if (res != "true" && !isFinishing && !isDestroyed) {
             moveTaskToBack(true)
           }
         }
@@ -41,10 +48,8 @@ class MainActivity : TauriActivity() {
     if (!AudioBridge.isPaused || AudioBridge.externalWebViewMode) {
       mainWebView?.resumeTimers()
       AudioBridge.service?.keepWebViewAlive()
-      AudioBridge.mainHandler.postDelayed({
-        mainWebView?.resumeTimers()
-        AudioBridge.service?.keepWebViewAlive()
-      }, 80L)
+      AudioBridge.mainHandler.removeCallbacks(keepAliveRunnable)
+      AudioBridge.mainHandler.postDelayed(keepAliveRunnable, 80L)
     }
   }
 
@@ -56,5 +61,10 @@ class MainActivity : TauriActivity() {
   override fun onStop() {
     super.onStop()
     keepBackgroundPlaybackTimersAlive()
+  }
+
+  override fun onDestroy() {
+    AudioBridge.mainHandler.removeCallbacks(keepAliveRunnable)
+    super.onDestroy()
   }
 }

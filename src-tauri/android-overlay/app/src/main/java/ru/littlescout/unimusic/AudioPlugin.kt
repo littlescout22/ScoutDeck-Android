@@ -75,6 +75,11 @@ class OpenUrlArgs {
 }
 
 @InvokeArg
+class InstallApkArgs {
+    lateinit var path: String
+}
+
+@InvokeArg
 class AuthWebArgs {
     lateinit var mode: String
     var proxyPort: Int = 0
@@ -125,6 +130,9 @@ private object AuthState {
 @TauriPlugin
 class AudioPlugin(private val activity: Activity) : Plugin(activity) {
     private var controllerStarted = false
+    private var controllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
+    private var ytResolveTimeoutRunnable: Runnable? = null
+    private var proxyOverrideGen = 0
 
     private fun ensureServiceRunning(onReady: (AudioService) -> Unit) {
         val existing = AudioBridge.service
@@ -134,17 +142,23 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
         }
 
         val intent = Intent(activity, AudioService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            activity.startForegroundService(intent)
-        } else {
-            activity.startService(intent)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activity.startForegroundService(intent)
+            } else {
+                activity.startService(intent)
+            }
+        }.onFailure { err ->
+            android.util.Log.w("ScoutDeckAudio", "startForegroundService failed: ${err.message}")
+            runCatching { activity.startService(intent) }
         }
 
         if (!controllerStarted) {
             controllerStarted = true
             val token = SessionToken(activity, ComponentName(activity, AudioService::class.java))
-            val future = MediaController.Builder(activity, token).buildAsync()
-            future.addListener({ /* keeps MediaSessionService bound */ }, MoreExecutors.directExecutor())
+            controllerFuture = MediaController.Builder(activity, token).buildAsync().also { future ->
+                future.addListener({ /* keeps MediaSessionService bound */ }, MoreExecutors.directExecutor())
+            }
         }
 
         fun waitAndRun(tries: Int) {
@@ -277,11 +291,53 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun openUrl(invoke: Invoke) {
         val args = invoke.parseArgs(OpenUrlArgs::class.java)
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(args.url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(args.url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+        }.onSuccess {
+            invoke.resolve()
+        }.onFailure { err ->
+            invoke.reject("Не удалось открыть ссылку: ${err.message}")
         }
-        activity.startActivity(intent)
-        invoke.resolve()
+    }
+
+    @Command
+    fun installApk(invoke: Invoke) {
+        val args = invoke.parseArgs(InstallApkArgs::class.java)
+        val file = java.io.File(args.path)
+        if (!file.exists() || file.length() < 4096L) {
+            invoke.reject("Файл APK не найден или повреждён")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
+            runCatching {
+                val permIntent = Intent(
+                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${activity.packageName}")
+                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                activity.startActivity(permIntent)
+            }
+            invoke.reject("Разрешите установку из неизвестных источников и нажмите «Обновить» ещё раз")
+            return
+        }
+        runCatching {
+            val apkUri = androidx.core.content.FileProvider.getUriForFile(
+                activity,
+                "${activity.packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+        }.onSuccess {
+            invoke.resolve()
+        }.onFailure { err ->
+            invoke.reject("Не удалось запустить установщик APK: ${err.message}")
+        }
     }
 
     @Command
@@ -376,13 +432,16 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
             root?.addView(wv)
             wv.loadUrl("https://music.youtube.com/watch?v=$videoId")
 
-            AudioBridge.mainHandler.postDelayed({
+            ytResolveTimeoutRunnable?.let { AudioBridge.mainHandler.removeCallbacks(it) }
+            val timeoutRunnable = Runnable {
                 if (YtResolveState.generation == gen && YtResolveState.inProgress) {
                     YtResolveState.error = "WebView stream timeout"
                     YtResolveState.inProgress = false
                     cleanupWebView(wv)
                 }
-            }, 14000)
+            }
+            ytResolveTimeoutRunnable = timeoutRunnable
+            AudioBridge.mainHandler.postDelayed(timeoutRunnable, 14000)
         }
         invoke.resolve()
     }
@@ -493,13 +552,14 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
             fun tryExtractVkCookie(): Boolean {
                 if (closed || !AuthState.inProgress) return false
                 cm.flush()
+                // Older vk.com first so fresh vk.ru cookies always take precedence
                 val vkUrls = arrayOf(
-                    "https://vk.ru",
-                    "https://m.vk.ru",
-                    "https://login.vk.ru",
-                    "https://id.vk.ru",
+                    "https://login.vk.com",
                     "https://vk.com",
-                    "https://login.vk.com"
+                    "https://id.vk.ru",
+                    "https://login.vk.ru",
+                    "https://m.vk.ru",
+                    "https://vk.ru"
                 )
                 val map = LinkedHashMap<String, String>()
                 for (u in vkUrls) {
@@ -662,10 +722,12 @@ class AudioPlugin(private val activity: Activity) : Plugin(activity) {
                 }
             }
 
+            val myProxyGen = ++proxyOverrideGen
+
             dialog.setOnDismissListener {
                 closed = true
                 pollHandler.removeCallbacks(pollRunnable)
-                if (proxyApplied && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+                if (proxyApplied && myProxyGen == proxyOverrideGen && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
                     try {
                         ProxyController.getInstance().clearProxyOverride(uiExecutor) {}
                     } catch (_: Exception) {}

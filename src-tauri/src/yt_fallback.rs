@@ -69,8 +69,12 @@ pub fn tls_fragmenter_url() -> Option<String> {
     }
 }
 
+static TLS_FRAG_INIT: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+
 /// Starts the local TCP TLS ClientHello fragmenting HTTP CONNECT proxy if not already running.
 pub async fn ensure_tls_fragmenter() -> anyhow::Result<u16> {
+    let lock = TLS_FRAG_INIT.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _guard = lock.lock().await;
     let existing = TLS_FRAG_PORT.load(Ordering::Relaxed);
     if existing != 0 {
         return Ok(existing);
@@ -103,7 +107,11 @@ async fn handle_connect_tunnel(mut client: TcpStream) -> anyhow::Result<()> {
     let mut header_buf = Vec::with_capacity(1024);
     let mut tmp = [0u8; 512];
     let header_end = loop {
-        let n = client.read(&mut tmp).await?;
+        let n = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            client.read(&mut tmp),
+        )
+        .await??;
         if n == 0 {
             return Ok(());
         }
