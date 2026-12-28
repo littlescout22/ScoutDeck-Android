@@ -8,7 +8,7 @@
 
 [![Release](https://img.shields.io/github/v/release/littlescout22/ScoutDeck-Android?style=for-the-badge&color=4e8cff&labelColor=0d0e12)](https://github.com/littlescout22/ScoutDeck-Android/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Android%20(arm64)-22c55e?style=for-the-badge&labelColor=0d0e12)](https://github.com/littlescout22/ScoutDeck-Android/releases/latest)
-[![Tech](https://img.shields.io/badge/Rust%20%2B%20Tauri%20v2-ExoPlayer-ff4458?style=for-the-badge&labelColor=0d0e12)](#)
+[![Tech](https://img.shields.io/badge/Kotlin%20%2B%20Compose-Media3%20ExoPlayer-ff4458?style=for-the-badge&labelColor=0d0e12)](#)
 
 *Самостоятельный Android-проект, отдельный от [десктопной версии ScoutDeck](https://github.com/littlescout22/ScoutDeck).*
 
@@ -19,12 +19,26 @@
 ## Установка
 
 1. Перейдите на страницу [**Releases**](https://github.com/littlescout22/ScoutDeck-Android/releases/latest).
-2. Скачайте и установите **`ScoutDeck-arm64.apk`** на Android-смартфон (Android 8.0+, `aarch64`).
+2. Скачайте и установите **`UniMusic-arm64.apk`** на Android-смартфон (Android 8.0+, `aarch64`).
 3. Последующие обновления можно проверять прямо в **Настройки -> Обновления (OTA)** внутри приложения.
 
 ---
 
-## v2.2.0 (первый публичный релиз)
+## v3.4.3 — переосмысление
+
+Начиная с ветки **3.x**, Android-клиент полностью переписан с WebView-оболочки на нативный **Kotlin + Jetpack Compose + Media3 (ExoPlayer)**.
+
+### Что нового и что поправлено (3.4.1–3.4.3)
+- Нативный интерфейс, более компактные нижние отступы, аккуратный ползунок перемотки и нормальное отображение длинных названий плейлистов.
+- Снежный эффект убран с элементов управления, а ошибки загрузки медиатеки теперь показываются явно вместо пустого списка.
+- Исправлена очередь при удалении текущего или последнего трека и история переходов после удаления записей.
+- Улучшена отмена старых запросов при быстром переключении треков, исправлено залипание цвета обложки от прошлого трека.
+- Исправлены вылеты из-за запуска foreground-службы до начала воспроизведения и улучшено подключение `MediaController`.
+- Докручена проверка ссылок YouTube (включая чтение дальше первого мегабайта) и переход на резервный `YT Web`, а временные блокировки профилей YouTube больше не затрагивают всю библиотеку.
+
+*Стабильность YouTube во всех сетях и регионах пока проверяется.*
+
+## v2.2.0 (архивный WebView-релиз)
 
 > Предыдущие версии (2.0.x - 2.1.x) разрабатывались как закрытые внутренние бета-сборки. Начиная с **v2.2.0**, Android-версия выходит в открытом доступе как самостоятельный проект.
 
