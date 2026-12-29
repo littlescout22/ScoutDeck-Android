@@ -19,7 +19,7 @@
 ## Установка
 
 1. Перейдите на страницу [**Releases**](https://github.com/littlescout22/ScoutDeck-Android/releases/latest).
-2. Скачайте и установите **`UniMusic-arm64.apk`** на Android-смартфон (Android 8.0+, `aarch64`).
+2. Скачайте и установите **`ScoutDeck-arm64.apk`** на Android-смартфон (Android 8.0+, `aarch64`).
 3. Последующие обновления можно проверять прямо в **Настройки -> Обновления (OTA)** внутри приложения.
 
 ---
